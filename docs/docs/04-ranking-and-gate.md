@@ -9,7 +9,15 @@ Files: `lib/rank.ts` (search), `lib/gate.ts` (rules), `lib/admin.ts` (stage move
    the Inspector).
 2. **Filters**: age overlap with the band (`overlapsBand`), `price <= budget cap`, personalisable (only
    products with a `personalisation` note, when the slot is set), `category ===`. Gender is never a filter.
-3. **Score** (`score()`), all additive and visible in `parts`:
+3. **Score** (`score()`), all additive and visible in `parts`. Every number below (and the already-shown
+   penalty and diversity caps in step 4) lives in one exported object, `RANK_WEIGHTS` in `lib/rank.ts`.
+   `search(d, slots, shown, weights?)` accepts an override for experiments; the weights fingerprint joins the
+   cache key only when the override differs from the defaults.
+
+   > **These weights are provisional.** They were set by hand and have only been exercised on the synthetic
+   > catalogue (`lib/synthetic.ts`, about 200 dummy products), never on real products. Re-check them with
+   > `npm run test:ranking` (and its `--compare` mode) once a real catalogue exists.
+
 
    | Part | Points |
    | --- | --- |
@@ -21,10 +29,10 @@ Files: `lib/rank.ts` (search), `lib/gate.ts` (rules), `lib/admin.ts` (stage move
    | curator boost | 0-10 |
 
    Sort by score then id (deterministic). Keep top 20 and **cache** under
-   `v<catalogueVersion>:<today>:<slotKey>`.
+   `v<catalogueVersion>:<today>:<slotKey>` (plus `:w<weights>` for a weights override).
 4. **Serve-time steps (not cached, so the cache is shareable across sessions):**
-   - "already shown" demotion: -30 for ids in `chat.shown`
-   - diversity: max 2 per brand; max 2 per category only when the parent did not ask for a category
+   - "already shown" demotion: -30 (`alreadyShown`) for ids in `chat.shown`
+   - diversity: max 2 per brand (`maxPerBrand`); max 2 per category (`maxPerCategory`) only when the parent did not ask for a category
      (otherwise a specific request could never fill 3 slots)
    - limit: `ops.limitSpecific` (default 3) if age and category are both set, otherwise `ops.limitVague`
      (default 6). Both set in Admin > Ops, clamped 1–12; older saved data falls back to the defaults

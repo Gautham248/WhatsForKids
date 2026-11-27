@@ -8,7 +8,8 @@ import { recordSpend, chatMetrics } from "../lib/admin";
 import { parseSalesCsv } from "../lib/csv";
 import { encodeWishlist, decodeWishlist, WISHLIST_TITLES } from "../lib/wishlist";
 import { profilePills } from "../lib/chat";
-import { search, countImpressions, exposure } from "../lib/rank";
+import { search, countImpressions, exposure, clearRankCache, RANK_WEIGHTS } from "../lib/rank";
+import { BAND_MONTHS, Slots } from "../lib/types";
 
 let fails = 0;
 const ok = (c: unknown, m: string) => { if (!c) { fails++; console.log("FAIL", m); } else console.log("ok  ", m); };
@@ -423,6 +424,35 @@ console.log("search age 6-8:", search(d, { age: "6-8" }).ranked.map((r) => d.pro
   const gs = runTurn(real, initialChat(), { kind: "text", text: hard, model: { raw: { intent: "search", age: "3-5", gender: "girl", interests: [], ages_mentioned: [] }, tokensIn: 800, tokensOut: 40 } });
   const gb = runTurn(real, initialChat(), { kind: "text", text: hard, model: { raw: { intent: "search", age: "3-5", gender: "boy", interests: [], ages_mentioned: [] }, tokensIn: 800, tokensOut: 40 } });
   ok(JSON.stringify(lastMsg(gs.chat).cards) === JSON.stringify(lastMsg(gb.chat).cards), "gender from the model still never changes results");
+}
+// ranking weights live in RANK_WEIGHTS; the refactor must not change any score
+{
+  const e = makeSeed(new Date()); // synthetic on: ~180 visible products
+  // The pre-refactor formula, with its literal numbers, kept here as the reference.
+  const legacy = (id: string, s: Slots) => {
+    const p = e.products.find((x) => x.id === id)!;
+    let t = p.boost;
+    if (s.category && p.category === s.category) t += 40;
+    t += (s.interests ?? []).filter((i) => p.interests.includes(i)).length * 15;
+    if (s.age) { const [lo, hi] = BAND_MONTHS[s.age]; t += Math.max(0, Math.round(20 - Math.abs((lo + hi) / 2 - (p.ageMin + p.ageMax) / 2) / 6)); }
+    if (s.budget) t += Math.round((p.price / s.budget) * 10);
+    if (s.recipient === "gift" && p.giftable) t += 8;
+    return t;
+  };
+  const cases: Slots[] = [{ age: "3-5" }, { age: "3-5", category: "building" }, { age: "6-8", budget: 1000, interests: ["animals", "building"] }, { recipient: "gift", budget: 2000 }, { age: "0-2", category: "sensory", budget: 500 }, {}];
+  let same = true;
+  for (const s of cases) for (const r of search(e, s).ranked) if (r.score !== legacy(r.id, s)) same = false;
+  ok(same, "weights: RANK_WEIGHTS scores equal the old hard-coded formula on the synthetic catalogue");
+  const first = search(e, { age: "3-5" });
+  const again = search(e, { age: "3-5" }, first.ranked.map((r) => r.id));
+  ok(again.ranked.every((r) => first.ranked.some((f) => f.id === r.id) ? r.parts.already_shown === -30 : r.parts.already_shown === undefined), "weights: already-shown penalty is still -30");
+  const copy = search(e, { age: "3-5", category: "building" }, [], { ...RANK_WEIGHTS });
+  const dflt = search(e, { age: "3-5", category: "building" });
+  ok(copy.key === dflt.key && JSON.stringify(copy.ranked) === JSON.stringify(dflt.ranked), "weights: an identical override gives the same key and results");
+  clearRankCache();
+  const alt = search(e, { age: "3-5", category: "building" }, [], { ...RANK_WEIGHTS, category: 41 });
+  ok(/:w/.test(alt.key) && !/:w/.test(dflt.key) && alt.ranked.every((r) => r.parts.category === 41), "weights: a different override gets its own cache key and is used");
+  ok(search(e, { age: "3-5", category: "building" }).ranked.every((r) => r.parts.category === 40), "weights: the override did not leak into the default cache entry");
 }
 console.log(fails ? `${fails} FAILED` : "ALL OK");
 process.exit(fails ? 1 : 0);

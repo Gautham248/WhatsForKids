@@ -30,6 +30,36 @@ export interface SearchResult {
   total: number;
 }
 
+/**
+ * Every number used to score and serve results, in one place. PROVISIONAL: these values were set by hand
+ * and have only been exercised on the synthetic catalogue (lib/synthetic.ts), not on real products.
+ * scripts/ranking-eval.ts --compare shows what a different set would change.
+ */
+export interface RankWeights {
+  category: number; // category match
+  interest: number; // per matching interest
+  ageFitMax: number; // age fit when band midpoint and product midpoint coincide
+  ageFitDivisor: number; // minus 1 point per this many months between the midpoints
+  priceFit: number; // round(price / cap * priceFit)
+  gift: number; // recipient is gift and product is giftable
+  alreadyShown: number; // serve-time, for ids already shown in this chat (negative)
+  maxPerBrand: number; // diversity cap
+  maxPerCategory: number; // diversity cap, only when the parent did not ask for a category
+}
+export const RANK_WEIGHTS: Readonly<RankWeights> = Object.freeze({
+  category: 40,
+  interest: 15,
+  ageFitMax: 20,
+  ageFitDivisor: 6,
+  priceFit: 10,
+  gift: 8,
+  alreadyShown: -30,
+  maxPerBrand: 2,
+  maxPerCategory: 2,
+});
+const fingerprint = (w: RankWeights) => (Object.keys(RANK_WEIGHTS) as (keyof RankWeights)[]).map((k) => w[k]).join(",");
+const DEFAULT_FP = fingerprint(RANK_WEIGHTS);
+
 const cache = new Map<string, Scored[]>(); // in-process LRU in production; a plain Map here
 export const clearRankCache = () => cache.clear();
 export const cacheSize = () => cache.size;
@@ -57,19 +87,19 @@ function candidates(d: Data, s: Slots, skip: { budget?: boolean; category?: bool
   return { list, funnel };
 }
 
-function score(p: Product, s: Slots): Scored {
+function score(p: Product, s: Slots, w: RankWeights = RANK_WEIGHTS): Scored {
   const parts: Record<string, number> = {};
-  if (s.category && p.category === s.category) parts.category = 40;
+  if (s.category && p.category === s.category) parts.category = w.category;
   const hits = (s.interests ?? []).filter((i) => p.interests.includes(i)).length;
-  if (hits) parts.interest = hits * 15;
+  if (hits) parts.interest = hits * w.interest;
   if (s.age) {
     const [lo, hi] = BAND_MONTHS[s.age];
     const mid = (lo + hi) / 2;
     const pm = (p.ageMin + p.ageMax) / 2;
-    parts.age_fit = Math.max(0, Math.round(20 - Math.abs(mid - pm) / 6));
+    parts.age_fit = Math.max(0, Math.round(w.ageFitMax - Math.abs(mid - pm) / w.ageFitDivisor));
   }
-  if (s.budget) parts.price_fit = Math.round((p.price / s.budget) * 10); // closer to the cap means more substantial
-  if (s.recipient === "gift" && p.giftable) parts.gift = 8;
+  if (s.budget) parts.price_fit = Math.round((p.price / s.budget) * w.priceFit); // closer to the cap means more substantial
+  if (s.recipient === "gift" && p.giftable) parts.gift = w.gift;
   parts.curator = p.boost;
   const total = Object.values(parts).reduce((a, b) => a + b, 0);
   return { id: p.id, score: total, parts };
@@ -92,29 +122,31 @@ export function pickReason(d: Data, p: Product, s: Slots): { line?: ReasonLine; 
   return { line: lines[0], why: "fallback: first approved line" };
 }
 
-export function search(d: Data, slots: Slots, shown: string[] = []): SearchResult {
-  const key = `v${d.ops.catalogueVersion}:${todayOf(d)}:${slotKey(slots)}`;
+export function search(d: Data, slots: Slots, shown: string[] = [], weights: RankWeights = RANK_WEIGHTS): SearchResult {
+  // The weights fingerprint joins the cache key only for an override, so the default key is unchanged.
+  const fp = fingerprint(weights);
+  const key = `v${d.ops.catalogueVersion}:${todayOf(d)}:${slotKey(slots)}${fp === DEFAULT_FP ? "" : `:w${fp}`}`;
   const { list, funnel } = candidates(d, slots);
   const hit = cache.get(key);
   let scored: Scored[];
   if (hit) scored = hit;
   else {
-    scored = list.map((p) => score(p, slots)).sort((a, b) => b.score - a.score || a.id.localeCompare(b.id)).slice(0, 20);
+    scored = list.map((p) => score(p, slots, weights)).sort((a, b) => b.score - a.score || a.id.localeCompare(b.id)).slice(0, 20);
     cache.set(key, scored);
     if (cache.size > 200) cache.delete(cache.keys().next().value as string);
   }
   const limit = resultLimit(d.ops, !!(slots.age && slots.category));
   // Serve-time steps (not cached, so the cache stays shareable between sessions):
   const adjusted = scored
-    .map((r) => (shown.includes(r.id) ? { ...r, score: r.score - 30, parts: { ...r.parts, already_shown: -30 } } : r))
+    .map((r) => (shown.includes(r.id) ? { ...r, score: r.score + weights.alreadyShown, parts: { ...r.parts, already_shown: weights.alreadyShown } } : r))
     .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
   const perBrand: Record<string, number> = {};
   const perCat: Record<string, number> = {};
   const picked: Ranked[] = [];
   for (const r of adjusted) {
     const p = d.products.find((x) => x.id === r.id)!;
-    // Max 2 per brand and 2 per category. The category cap is skipped when the parent asked for one category.
-    if ((perBrand[p.brandId] ?? 0) >= 2 || (!slots.category && (perCat[p.category] ?? 0) >= 2)) continue;
+    // Max per brand and per category. The category cap is skipped when the parent asked for one category.
+    if ((perBrand[p.brandId] ?? 0) >= weights.maxPerBrand || (!slots.category && (perCat[p.category] ?? 0) >= weights.maxPerCategory)) continue;
     perBrand[p.brandId] = (perBrand[p.brandId] ?? 0) + 1;
     perCat[p.category] = (perCat[p.category] ?? 0) + 1;
     const { line, why } = pickReason(d, p, slots);
@@ -125,7 +157,7 @@ export function search(d: Data, slots: Slots, shown: string[] = []): SearchResul
   // above (published, visible, current evidence, age, budget, category). Payment buys position, never entry.
   const spon = d.ops.sponsoredOn === false ? undefined : list
     .filter((p) => p.sponsored && p.sponsored.until >= todayOf(d) && !picked.some((r) => r.id === p.id))
-    .map((p) => adjusted.find((r) => r.id === p.id) ?? score(p, slots))
+    .map((p) => adjusted.find((r) => r.id === p.id) ?? score(p, slots, weights))
     .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id))[0];
   if (spon && picked.length) {
     const p = d.products.find((x) => x.id === spon.id)!;

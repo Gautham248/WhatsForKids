@@ -1,8 +1,7 @@
 # Synthetic catalogue and ranking harness: decisions log
 
-This file records each decision taken while building the synthetic catalogue (and, later, the ranking
-evaluation harness), and the reason for it. It covers Phase 1 so far. Phases 2 to 4 add their own sections
-when they are approved and built.
+This file records each decision taken while building the synthetic catalogue and the ranking evaluation
+harness, and the reason for it. Each phase adds its own section when it is approved and built.
 
 Owner sign-off on 2026-11-27: "Go ahead with your recommendations." Points D1 to D4 below were the open
 questions; the recommended option was taken for each.
@@ -157,6 +156,62 @@ questions; the recommended option was taken for each.
   safe when a product is missing.
 - **Why:** this is the smallest change that keeps the board usable. The Published column holds about 180
   tiles with the synthetic catalogue on. No redesign.
+
+## Phase 2: ranking weights in one config
+
+Owner sign-off on 2026-11-27: "Commit this phase and move to the next phase."
+
+### D15. Which numbers went into `RANK_WEIGHTS`
+- **What:** these nine moved into a frozen `RANK_WEIGHTS` object in `lib/rank.ts`, with a `RankWeights` type:
+
+  | Weight | Value |
+  |---|---|
+  | category | 40 |
+  | interest | 15 |
+  | ageFitMax | 20 |
+  | ageFitDivisor | 6 |
+  | priceFit | 10 |
+  | gift | 8 |
+  | alreadyShown | -30 |
+  | maxPerBrand | 2 |
+  | maxPerCategory | 2 |
+
+  These stay as they were:
+  - **Curator boost:** still the product's raw 0-10 value.
+  - **Top-20 candidate cut:** stays a constant.
+  - **Cache size (200):** stays a constant.
+  - **Result limits:** still `ops.limitSpecific` and `ops.limitVague`.
+- **Why:**
+  - The nine are the numbers the brief listed.
+  - Curator boost is a per-product value a curator sets, not a ranking weight.
+  - The top-20 cut is a pool size: it only matters when diversity skips more than 17 candidates.
+  - Result limits already have their own Ops setting.
+  - Turning the boost or the pool size into weights would be a behaviour lever the brief didn't ask for.
+    They can be added later if `--compare` shows a need.
+
+### D16. Cache key changes only for a different weight set
+- **What:** the key gets `:w<fingerprint>` (the nine values joined) only when the fingerprint differs from the
+  defaults. An override object holding the default values shares the default key.
+- **Why:**
+  - Default keys stay byte-identical, so shared cache entries and the Inspector's key display don't change.
+  - Comparing by value rather than by object reference means an identical copy can't split the cache.
+
+### D17. How "identical behaviour" was proven
+- **What:**
+  - **One-off check.** Before the edit, I saved the full output of `search()` for 5,280 query pairs, then
+    ran the same thing after the edit. The two files are byte-identical. Each pair is one query run fresh,
+    then again with its results marked as already shown. The output covers result ids, scores, score parts,
+    the sponsored flag, the reason line, the relax options, the total and the cache key. The queries cover
+    every age × category × budget combination, each with no extra slot, two interests, gift or
+    personalisable, on both catalogues, at offsets 0 and +26.
+  - **Permanent smoke tests:**
+    - scores equal the old formula, rewritten with its literal numbers inside the test;
+    - the already-shown penalty is still -30;
+    - an identical override gives the same key and results;
+    - a different override gets its own key and is actually used;
+    - the override doesn't leak into the default cache entry.
+- **Why:** the snapshot proves nothing changed today. The smoke tests stop a future edit from changing the
+  defaults by accident.
 
 ## Findings (not fixed; for the owner to decide)
 
