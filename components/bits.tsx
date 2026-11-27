@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useApp } from "@/lib/store";
-import { Product, ageText, inr } from "@/lib/types";
+import { Product, ageText, inr, brandOf } from "@/lib/types";
 import { CardInfo } from "@/lib/chat";
 
 /** Designer/engineer callout: shows where a piece of UI gets its data. Toggle with "Annotations". */
@@ -13,7 +13,7 @@ export function Note({ children }: { children: React.ReactNode }) {
 
 export function ProductCard({ p, pos, info }: { p: Product; pos: number; info?: CardInfo }) {
   const { d, update, requireLogin, toast } = useApp();
-  const brand = d.brands.find((b) => b.id === p.brandId)!;
+  const brand = brandOf(d, p.brandId);
   const saved = d.saved.includes(p.id);
   const toggle = () =>
     requireLogin(() => {

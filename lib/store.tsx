@@ -4,7 +4,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Data, Slots } from "./types";
-import { DATA_VERSION, makeSeed } from "./seed";
+import { DATA_VERSION, makeSeed, reseedCatalogue } from "./seed";
 import { Act, Chat, ModelEvent, initialChat, planTextTurn, runTurn } from "./chat";
 import { countImpressions } from "./rank";
 import { DEFAULT_CAPS, recordSpend } from "./admin";
@@ -12,7 +12,8 @@ import { todayOf } from "./gate";
 import { clearRankCache } from "./rank";
 import { slotKey } from "./parser";
 
-const KEY = "wfk-demo-v5";
+const KEY = "wfk-demo-v6";
+const PREV_KEY = "wfk-demo-v5"; // carried forward once: account, saved items, history and children are kept
 const MODEL_WAIT_MS = 2500; // the server gives the model 2 s; this leaves room for the network
 
 /** Ask the server route to read one message with the real model. Only the message and current slots are sent. */
@@ -35,6 +36,8 @@ interface Ctx {
   d: Data;
   update: (fn: (d: Data) => void) => void;
   reset: () => void;
+  /** Switch the synthetic test catalogue on or off. Rebuilds the catalogue only (see reseedCatalogue). */
+  setSynthetic: (on: boolean) => void;
   chat: Chat;
   send: (text: string, acts?: Act[]) => void;
   /** True while a real model call is in flight; the chat blocks another send. */
@@ -64,6 +67,17 @@ function load(): Data {
     if (raw) {
       const j = JSON.parse(raw) as Data;
       if (j.v === DATA_VERSION) return j;
+    }
+    // v5 -> v6 only added the synthetic catalogue. Keep the person's own state and rebuild the catalogue.
+    const prev = localStorage.getItem(PREV_KEY);
+    if (prev) {
+      const j = JSON.parse(prev) as Data;
+      if (j.v === 5) {
+        const next = reseedCatalogue(j, new Date(), true);
+        localStorage.setItem(KEY, JSON.stringify(next));
+        localStorage.removeItem(PREV_KEY);
+        return next;
+      }
     }
   } catch {}
   return makeSeed(new Date());
@@ -201,6 +215,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     newChat();
     toast("Demo data reset");
   }, [newChat, toast]);
+  const setSynthetic = useCallback(
+    (on: boolean) => {
+      clearRankCache();
+      persist(reseedCatalogue(dRef.current!, new Date(), on));
+      newChat();
+      toast(on ? "Synthetic catalogue on" : "Synthetic catalogue off");
+    },
+    [newChat, toast],
+  );
   const signIn = useCallback(
     (name: string, email: string) => {
       update((x) => {
@@ -231,7 +254,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   if (!d) return <div className="loading">Loading demo…</div>;
   return (
-    <C.Provider value={{ d, update, reset, chat, send, thinking, act, newChat, sessionId, chatId, loginOpen, setLoginOpen, signIn, signOut, toast, toastMsg, requireLogin }}>
+    <C.Provider value={{ d, update, reset, setSynthetic, chat, send, thinking, act, newChat, sessionId, chatId, loginOpen, setLoginOpen, signIn, signOut, toast, toastMsg, requireLogin }}>
       {children}
     </C.Provider>
   );

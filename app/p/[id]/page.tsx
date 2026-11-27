@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { useApp } from "@/lib/store";
 import { Note } from "@/components/bits";
 import { evidenceCurrent, visibility } from "@/lib/gate";
-import { CATEGORIES, CLAIM_LABEL, ClaimType, ageText, inr } from "@/lib/types";
+import { CATEGORIES, CLAIM_LABEL, ClaimType, ageText, inr, brandOf } from "@/lib/types";
 
 export default function ProductPage() {
   const { id } = useParams<{ id: string }>();
@@ -29,7 +29,7 @@ export default function ProductPage() {
         <p style={{ marginTop: 16 }}><Link href="/">Back to chat</Link></p>
       </div>
     );
-  const brand = d.brands.find((b) => b.id === p.brandId)!;
+  const brand = brandOf(d, p.brandId);
   const profile = d.profiles[p.id];
   const route = d.routes[p.id];
   const ev = evidenceCurrent(d, p.id);
@@ -54,6 +54,7 @@ export default function ProductPage() {
         <div>
           <div className="muted small">{brand.name}</div>
           <h1>{p.name}</h1>
+          {p.synthetic && <span className="badge warn" title="Generated test product (dummy data). Not a real item.">Synthetic</span>}
           <div style={{ fontSize: "1.3rem" }}>
             <b>{inr(p.price)}</b>
           </div>

@@ -4,7 +4,7 @@ import { useParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useApp } from "@/lib/store";
 import { visibility } from "@/lib/gate";
-import { RedirectEvent } from "@/lib/types";
+import { RedirectEvent, brandOf } from "@/lib/types";
 
 // Stands in for the real redirect endpoint: log a coded event, then forward to the brand.
 export default function OutPage() {
@@ -36,7 +36,7 @@ export default function OutPage() {
         <Link href="/">Back to chat</Link>
       </div>
     );
-  const brand = d.brands.find((b) => b.id === p.brandId)!;
+  const brand = brandOf(d, p.brandId);
   const dest = ev ? `${route.url}${route.url.includes("?") ? "&" : "?"}e=${ev.id}` : route.url;
   return (
     <div className="narrow">

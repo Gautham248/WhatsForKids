@@ -18,6 +18,9 @@ import {
   inr,
 } from "./types";
 import { FIXTURES } from "./fixtures";
+// Note: lib/synthetic.ts imports helpers from this file and this file imports it back. That cycle is safe
+// because neither module uses the other's exports at load time, only inside functions.
+import { makeSyntheticProducts } from "./synthetic";
 
 export const addDays = (d: Date, n: number) => new Date(d.getTime() + n * 86400000);
 export const isoDay = (d: Date) => d.toISOString().slice(0, 10);
@@ -31,8 +34,23 @@ const HOSTS: Record<string, string> = {
   "b-banyan": "banyanbooks.example",
 };
 
-export function makeBrands(now: Date): Brand[] {
+/** Brands that exist only for the synthetic catalogue (lib/synthetic.ts). All invented; all authorised. */
+export const SYNTHETIC_BRANDS: { id: string; name: string; host: string; kind: RouteKind; terms: string }[] = [
+  { id: "b-syn-alder", name: "Alder Test Toys", host: "alder-test.example", kind: "affiliate", terms: "Affiliate, 5% (synthetic)" },
+  { id: "b-syn-birch", name: "Birch Test Kids", host: "birch-test.example", kind: "affiliate", terms: "Affiliate, 4% (synthetic)" },
+  { id: "b-syn-cedar", name: "Cedar Test Play", host: "cedar-test.example", kind: "referral", terms: "Referral fee per click-out (synthetic)" },
+  { id: "b-syn-delta", name: "Delta Test Toys", host: "delta-test.example", kind: "affiliate", terms: "Affiliate, 6% (synthetic)" },
+  { id: "b-syn-elm", name: "Elm Test Kids", host: "elm-test.example", kind: "none", terms: "No deal signed yet" },
+  { id: "b-syn-fern", name: "Fern Test Play", host: "fern-test.example", kind: "none", terms: "No deal signed yet" },
+  { id: "b-syn-gale", name: "Gale Test Co", host: "gale-test.example", kind: "referral", terms: "Referral fee per click-out (synthetic)" },
+  { id: "b-syn-hazel", name: "Hazel Test Co", host: "hazel-test.example", kind: "none", terms: "No deal signed yet" },
+];
+
+export function makeBrands(now: Date, synthetic = false): Brand[] {
   const day = (n: number) => isoDay(addDays(now, n));
+  const syn: Brand[] = synthetic
+    ? SYNTHETIC_BRANDS.map((b, i) => ({ id: b.id, name: b.name, url: `https://${b.host}`, platform: "shopify", authorisation: { doc: `${b.id}-authorisation.pdf`, grantedOn: day(-30 - i), expiresOn: day(300 + i) }, terms: b.terms }))
+    : [];
   return [
     { id: "b-oak", name: "Little Oak Toys", url: "https://littleoak.example", platform: "shopify", authorisation: { doc: "oak-authorisation-letter.pdf", grantedOn: day(-90), expiresOn: day(270) }, terms: "Affiliate, 6% (demo)" },
     { id: "b-tinker", name: "Tinker & Co", url: "https://tinkerandco.example", platform: "shopify", authorisation: { doc: "tinker-email-approval.pdf", grantedOn: day(-60), expiresOn: day(300) }, terms: "Affiliate, 5% (demo)" },
@@ -40,6 +58,7 @@ export function makeBrands(now: Date): Brand[] {
     { id: "b-nimbus", name: "Nimbus Kids", url: "https://nimbuskids.example", platform: "schema_org", authorisation: { doc: "nimbus-authorisation.pdf", grantedOn: day(-30), expiresOn: day(335) }, terms: "No deal signed yet" },
     { id: "b-kiki", name: "Kiki Craft", url: "https://kikicraft.example", platform: "csv", authorisation: { doc: "kiki-authorisation.pdf", grantedOn: day(-20), expiresOn: day(345) }, terms: "No deal signed yet. Supplies a CSV." },
     { id: "b-banyan", name: "Banyan Books", url: "https://banyanbooks.example", platform: "custom", authorisation: { doc: "banyan-authorisation.pdf", grantedOn: day(-400), expiresOn: day(-35) }, terms: "No deal. Authorisation EXPIRED (demo of the scraper block)." },
+    ...syn,
   ];
 }
 
@@ -82,6 +101,10 @@ const PRODUCTS: P[] = [
 ];
 
 const KIND: Record<string, RouteKind> = { "b-oak": "affiliate", "b-tinker": "affiliate", "b-pebble": "referral", "b-nimbus": "none", "b-kiki": "none", "b-banyan": "none" };
+/** Purchase route kind for a brand; unknown brands get "none" (no arrangement). */
+export const routeKindFor = (brandId: string): RouteKind => KIND[brandId] ?? SYNTHETIC_BRANDS.find((b) => b.id === brandId)?.kind ?? "none";
+/** Web host for a brand's product URLs. */
+export const hostFor = (brandId: string): string => HOSTS[brandId] ?? SYNTHETIC_BRANDS.find((b) => b.id === brandId)?.host ?? "unknown-brand.example";
 
 export const disclosureFor = (kind: RouteKind, brand: string) =>
   kind === "affiliate"
@@ -188,11 +211,17 @@ const rainbowProfile = (p: Product): Profile => ({
 });
 
 /** Shape version of the saved demo data. Bump it (and the store key) when Data or Ops changes shape. */
-export const DATA_VERSION = 5;
+export const DATA_VERSION = 6;
 
-export function makeSeed(now: Date): Data {
+export interface SeedOptions {
+  /** Append the synthetic test catalogue (lib/synthetic.ts). Default true for the demo. */
+  synthetic?: boolean;
+}
+
+export function makeSeed(now: Date, opts: SeedOptions = {}): Data {
+  const synthetic = opts.synthetic ?? true;
   const day = (n: number) => isoDay(addDays(now, n));
-  const brands = makeBrands(now);
+  const brands = makeBrands(now, synthetic);
   const brandName = (id: string) => brands.find((b) => b.id === id)!.name;
   const fixtureUrl = (p: P) => FIXTURES.find((f) => f.productId === "p-" + p.id)?.url ?? `https://${HOSTS[p.brand]}/products/${p.id}`;
 
@@ -286,7 +315,17 @@ export function makeSeed(now: Date): Data {
     }
   }
 
-  const log = products.map((p, i) => ({ id: `l-${i}`, productId: p.id, from: null, to: p.status, at: day(-30), actor: "Seed (demo)" }));
+  const log: Data["statusLog"] = products.map((p, i) => ({ id: `l-${i}`, productId: p.id, from: null, to: p.status, at: day(-30), actor: "Seed (demo)" }));
+
+  if (synthetic) {
+    const syn = makeSyntheticProducts(now);
+    products.push(...syn.products);
+    evidence.push(...syn.evidence);
+    Object.assign(profiles, syn.profiles);
+    reasons.push(...syn.reasons);
+    Object.assign(routes, syn.routes);
+    log.push(...syn.statusLog);
+  }
 
   return {
     v: DATA_VERSION,
@@ -310,6 +349,31 @@ export function makeSeed(now: Date): Data {
     children: [],
     consents: [],
     deletionRequests: [],
-    ops: { llmDisabled: false, clockOffsetDays: 0, breakAdapter: false, guestCap: 5, userCap: 10, catalogueVersion: 1, llmCalls: 0, llmCostRs: 0, annotate: false, inspector: false, limitSpecific: 3, limitVague: 6, exposureWarnPct: 50, minPerCell: 3, dailyCapRs: 25, monthlyBudgetRs: 500, spendByDay: {}, alerts: [], guestDailyCap: 15, sponsoredOn: true, parserModel: "simulated" },
+    ops: { llmDisabled: false, clockOffsetDays: 0, breakAdapter: false, guestCap: 5, userCap: 10, catalogueVersion: 1, llmCalls: 0, llmCostRs: 0, annotate: false, inspector: false, limitSpecific: 3, limitVague: 6, exposureWarnPct: 50, minPerCell: 3, dailyCapRs: 25, monthlyBudgetRs: 500, spendByDay: {}, alerts: [], guestDailyCap: 15, sponsoredOn: true, parserModel: "simulated", syntheticCatalogue: synthetic },
+  };
+}
+
+/**
+ * Rebuild the catalogue (brands, products, evidence, profiles, reasons, routes, status log) from the seed,
+ * keeping the person's own state: account, saved items, history, child profiles, consents, click events,
+ * sales and Ops settings. Used by the Ops "synthetic catalogue" switch and to carry v5 saved data forward.
+ * Catalogue edits (stage moves, evidence, approvals, scraper diffs) are not kept, and impressions reset
+ * because they point at catalogue ids.
+ */
+export function reseedCatalogue(old: Data, now: Date, synthetic: boolean): Data {
+  const fresh = makeSeed(now, { synthetic });
+  const ids = new Set(fresh.products.map((p) => p.id));
+  return {
+    ...fresh,
+    user: old.user ?? null,
+    saved: (old.saved ?? []).filter((id) => ids.has(id)),
+    history: old.history ?? [],
+    children: old.children ?? [],
+    consents: old.consents ?? [],
+    deletionRequests: old.deletionRequests ?? [],
+    events: old.events ?? [],
+    sales: old.sales ?? [],
+    chatSessions: old.chatSessions ?? [],
+    ops: { ...fresh.ops, ...old.ops, syntheticCatalogue: synthetic, catalogueVersion: (old.ops?.catalogueVersion ?? 0) + 1 },
   };
 }

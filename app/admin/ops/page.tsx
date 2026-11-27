@@ -17,7 +17,7 @@ const PROVIDERS = [
 ];
 
 export default function Ops() {
-  const { d, update, reset, toast } = useApp();
+  const { d, update, reset, setSynthetic, toast } = useApp();
   const today = todayOf(d);
   const ex = exposure(d);
   const pname = (id: string) => d.products.find((p) => p.id === id)?.name ?? id;
@@ -131,6 +131,12 @@ export default function Ops() {
           </table>
         </div>
         <Note>Repetition is usually a catalogue problem, not a code problem. Highlighted cells have fewer live products than the agreed minimum, so parents asking there will keep seeing the same few items. Impressions are product ids and counts only: no search terms, no chat text.</Note>
+      </div>
+
+      <div className="card">
+        <h2>Synthetic catalogue</h2>
+        <label className="row"><input type="checkbox" checked={d.ops.syntheticCatalogue !== false} onChange={(e) => { if (confirm("Rebuild the catalogue? Product, evidence and approval edits are lost. Your account, saved items, history, child profiles and Ops settings are kept.")) setSynthetic(e.target.checked); }} /> <b>Include about 200 synthetic test products</b> ({d.products.filter((p) => p.synthetic).length} now)</label>
+        <p className="small muted">Generated dummy products (ids start with <code>syn-</code>, marked &ldquo;Synthetic&rdquo;) for testing ranking, diversity, empty results and exposure. Switching rebuilds the catalogue only: edits to products, evidence and approvals are lost, while your account, saved items, history, child profiles and Ops settings are kept. Ranking weights tuned on this data are provisional.</p>
       </div>
 
       <div className="card">

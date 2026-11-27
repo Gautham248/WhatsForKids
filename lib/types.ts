@@ -134,6 +134,7 @@ export interface Product {
   suspendedReason?: string;
   giftable: boolean;
   boost: number; // curator boost 0-10
+  synthetic?: true; // generated test product (lib/synthetic.ts). Dummy data: never export to a production database.
   // What the "live brand page" currently says. Used only by the scraper demo.
   live: { price: number; availability: string; http: number };
 }
@@ -272,6 +273,7 @@ export interface Ops {
   guestDailyCap?: number; // typed guest messages per device per day, across chats
   sponsoredOn?: boolean; // master switch for the sponsored slot
   parserModel?: "simulated" | "real"; // which model reads messages the rules cannot; "real" calls /api/parse
+  syntheticCatalogue?: boolean; // append ~200 generated test products (lib/synthetic.ts) to the hand-made catalogue
 }
 export interface SpendAlert {
   at: string; // demo-clock date
@@ -331,3 +333,7 @@ export const ageText = (min: number, max: number) => {
   return `${f(min)} – ${f(max)}`;
 };
 export const inr = (n: number) => `₹${n.toLocaleString("en-IN")}`;
+
+// Shown when a product points at a brand that is not on file (the gate's "Name and brand set" check fails).
+export const NO_BRAND: Brand = { id: "", name: "(no brand on file)", url: "", platform: "custom", authorisation: null, terms: "" };
+export const brandOf = (d: Pick<Data, "brands">, brandId: string): Brand => d.brands.find((b) => b.id === brandId) ?? NO_BRAND;

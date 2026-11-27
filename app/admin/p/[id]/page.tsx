@@ -7,7 +7,7 @@ import { Note } from "@/components/bits";
 import { assertedClaims, evidenceCurrent, evidenceState, publishGate, visibility } from "@/lib/gate";
 import { moveTo } from "@/lib/admin";
 import { disclosureFor, playForType, profileFor, reasonsFor } from "@/lib/seed";
-import { CATEGORIES, CLAIM_LABEL, ClaimType, INTERESTS, Product, ReasonTag, RouteKind, STAGES, STAGE_LABEL, Status } from "@/lib/types";
+import { CATEGORIES, CLAIM_LABEL, ClaimType, INTERESTS, Product, ReasonTag, RouteKind, STAGES, STAGE_LABEL, Status, brandOf } from "@/lib/types";
 
 const TAGS: ReasonTag[] = ["gift", "age_fit", "budget", "skill", "interest"];
 
@@ -22,7 +22,7 @@ export default function Editor() {
 
   const p = d.products.find((x) => x.id === id);
   if (!p) return <p>Unknown product. <Link href="/admin">Back</Link></p>;
-  const brand = d.brands.find((b) => b.id === p.brandId)!;
+  const brand = brandOf(d, p.brandId);
   const profile = d.profiles[p.id];
   const route = d.routes[p.id];
   const vis = visibility(d, p);
@@ -55,6 +55,7 @@ export default function Editor() {
       <div className="row">
         <h1 style={{ margin: 0 }}>{p.emoji} {p.name}</h1>
         <span className="badge">{STAGE_LABEL[p.status]}</span>
+        {p.synthetic && <span className="badge warn" title="Generated test product (lib/synthetic.ts). Never export to a production database.">Synthetic</span>}
         <span className={"badge " + (vis.visible ? "good" : "warn")}>{vis.visible ? "Live to parents" : "Not visible"}</span>
         {vis.visible && <Link className="btn sm" href={`/p/${p.id}`}>Open public page</Link>}
       </div>

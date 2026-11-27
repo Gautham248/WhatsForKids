@@ -13,7 +13,8 @@ import { search, countImpressions, exposure } from "../lib/rank";
 let fails = 0;
 const ok = (c: unknown, m: string) => { if (!c) { fails++; console.log("FAIL", m); } else console.log("ok  ", m); };
 
-const d = makeSeed(new Date());
+// The existing cases below expect specific hand-made products, so they run with the synthetic catalogue off.
+const d = makeSeed(new Date(), { synthetic: false });
 ok(regression(false).every((r) => r.ok), "all fixtures pass regression");
 ok(regression(true).some((r) => !r.ok), "broken adapter fails regression");
 
@@ -189,7 +190,7 @@ console.log("search age 6-8:", search(d, { age: "6-8" }).ranked.map((r) => d.pro
 
 // phase 2: impressions, exposure, gate name/brand/photo, general play ideas
 {
-  const e = makeSeed(new Date());
+  const e = makeSeed(new Date(), { synthetic: false });
   const z = exposure(e);
   ok(z.total === 0 && z.topShare === 0 && !z.warn && !Number.isNaN(z.topShare), "exposure with 0 impressions: no NaN, no warning");
   const out = runTurn(e, initialChat(), { kind: "text", text: "something for a 6 year old" });
@@ -223,7 +224,7 @@ console.log("search age 6-8:", search(d, { age: "6-8" }).ranked.map((r) => d.pro
 
 // phase 3: spend cap + alerts, guest device cap, metrics, sales import, sponsored slot
 {
-  const e = makeSeed(new Date());
+  const e = makeSeed(new Date(), { synthetic: false });
   const today = todayOf(e);
   e.ops.dailyCapRs = 1; e.ops.monthlyBudgetRs = 1000;
   ok(recordSpend(e, 0.49).length === 0, "spend 49%: no alert");
@@ -261,7 +262,7 @@ console.log("search age 6-8:", search(d, { age: "6-8" }).ranked.map((r) => d.pro
   ok(lines === "3,4,5,6,7", "sales import: bad rows rejected with line numbers (" + r.errors.map((x) => `${x.line}:${x.msg}`).join("; ") + ")");
   ok(parseSalesCsv("a,b\n1,2", e).errors[0]?.line === 1, "sales import: wrong header rejected");
 
-  const f = makeSeed(new Date());
+  const f = makeSeed(new Date(), { synthetic: false });
   const runs = (["0-2", "3-5", "6-8", "9-12", "13+"] as const).flatMap((age) => [search(f, { age }), search(f, { age, budget: 2000 })]);
   ok(runs.every((x) => x.ranked.filter((y) => y.sponsored).length <= 1), "at most one sponsored item per result set");
   const gs = search(f, { age: "6-8" });
@@ -287,7 +288,7 @@ console.log("search age 6-8:", search(d, { age: "6-8" }).ranked.map((r) => d.pro
 
 // phase 4: several child profiles, wishlist codes, personalisation
 {
-  const e = makeSeed(new Date());
+  const e = makeSeed(new Date(), { synthetic: false });
   const last = (c: ReturnType<typeof initialChat>) => c.msgs[c.msgs.length - 1];
   ok(Array.isArray(e.children) && e.children.length === 0 && !("child" in e), "seed: children list, no single child field");
   e.children = [
@@ -346,7 +347,7 @@ console.log("search age 6-8:", search(d, { age: "6-8" }).ranked.map((r) => d.pro
   ok(rulesParse("4-5 years").slots.age === "3-5" && !rulesParse("4-5 years").conflicts, "range in one band is not a conflict");
   ok(rulesParse("toy for a toddler").confidence.age === "low" && rulesParse("4 year old").confidence.age === "high", "confidence: life stage low, number high");
 
-  const e = makeSeed(new Date());
+  const e = makeSeed(new Date(), { synthetic: false });
   const lastMsg = (c: { msgs: { text: string; cards?: string[]; pills?: { label: string; act: Act }[] }[] }) => c.msgs[c.msgs.length - 1];
   const w = runTurn(e, initialChat(), { kind: "text", text: "toys for my 4 and 9 year olds under 1000" });
   const wm = lastMsg(w.chat);
@@ -399,7 +400,7 @@ console.log("search age 6-8:", search(d, { age: "6-8" }).ranked.map((r) => d.pro
   ok(needsLlm(rulesParse("toy for a toddler"), "toy for a toddler").llm, "trigger: only a guessed age calls the model");
   ok(!needsLlm(rulesParse("dinasaurs for a 4 year old"), "dinasaurs for a 4 year old").llm, "trigger: typos alone no longer call the model");
 
-  const real = makeSeed(new Date());
+  const real = makeSeed(new Date(), { synthetic: false });
   real.ops.parserModel = "real";
   const hard = "something for a kid who is 4";
   ok(planTextTurn(real, initialChat(), hard).callModel, "plan: real mode asks the store to call the model");

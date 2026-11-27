@@ -1,7 +1,7 @@
 # CLAUDE.md: start here
 
 This repo is a **clickable demo** of the "What's for Kids" discovery platform (a curated kids-product
-catalogue with a chat front door). It is **dummy data only, no database**. All state lives in the browser (localStorage key `wfk-demo-v5`).
+catalogue with a chat front door). It is **dummy data only, no database**. All state lives in the browser (localStorage key `wfk-demo-v6`).
 There is one optional server route, `app/api/parse`, which calls a real model (Claude Haiku) for chat
 messages the rules cannot read. It is **off by default** (Ops → Parser model: Simulated) and refuses to
 run unless `ANTHROPIC_API_KEY` and `PARSER_MODEL_ENABLED=1` are set on the server. The key never reaches
@@ -54,6 +54,11 @@ Node >= 20. Next 16, React 19, TypeScript, plain CSS. There is no test runner ot
 8. If you change the shape of saved data (`Data`, `Ops`), bump `DATA_VERSION` in `lib/seed.ts` and the `KEY`
    in `lib/store.tsx` so existing browsers reseed. Saved data with the current version survives reloads.
 9. **Never commit `.env.local` or `.vercel/`.** The API key belongs in Vercel environment variables only.
+10. **Synthetic products are dummy test data.** `lib/synthetic.ts` generates about 200 products (ids start
+    with `syn-`, `synthetic: true`, brands `b-syn-*`) behind `ops.syntheticCatalogue` (Admin > Ops). They exist
+    only to exercise ranking, diversity, no-match and exposure logic. **Never export them (or their evidence,
+    profiles, reasons or routes) to a production database**, and treat any ranking weight tuned on them as
+    provisional. Tests that expect specific hand-made products use `makeSeed(now, { synthetic: false })`.
 
 ## Known simplifications (do not mistake these for the design)
 
