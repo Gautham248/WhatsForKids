@@ -154,9 +154,12 @@ export function search(d: Data, slots: Slots, shown: string[] = [], weights: Ran
     if (picked.length >= limit) break;
   }
   // Sponsored slot: at most one, at position 2, and only from products that already passed every filter
-  // above (published, visible, current evidence, age, budget, category). Payment buys position, never entry.
+  // above (published, visible, current evidence, age, budget, category). Payment buys position, never entry,
+  // and never a way past the diversity caps: a sponsored product whose brand (or category, when the parent
+  // did not ask for one) is already at its cap is skipped. If none fits, no paid slot is used.
   const spon = d.ops.sponsoredOn === false ? undefined : list
     .filter((p) => p.sponsored && p.sponsored.until >= todayOf(d) && !picked.some((r) => r.id === p.id))
+    .filter((p) => (perBrand[p.brandId] ?? 0) < weights.maxPerBrand && (!!slots.category || (perCat[p.category] ?? 0) < weights.maxPerCategory))
     .map((p) => adjusted.find((r) => r.id === p.id) ?? score(p, slots, weights))
     .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id))[0];
   if (spon && picked.length) {

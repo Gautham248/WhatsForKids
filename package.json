@@ -9,7 +9,8 @@
     "build": "next build",
     "start": "next start",
     "test:logic": "tsx scripts/smoke.ts",
-    "test:golden": "tsx scripts/golden.ts"
+    "test:golden": "tsx scripts/golden.ts",
+    "test:ranking": "tsx scripts/ranking-eval.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",

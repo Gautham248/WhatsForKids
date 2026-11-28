@@ -39,7 +39,10 @@ Files: `lib/rank.ts` (search), `lib/gate.ts` (rules), `lib/admin.ts` (stage move
    - **sponsored slot**: at most one product with a current `sponsored.until`, inserted at position 2,
      chosen only from the already-filtered list (visible, evidence current, matches age/budget/category/
      personalisable). Payment buys position, never entry. If the sponsored product already ranks on merit,
-     no paid slot is used. Switch: `ops.sponsoredOn`. The card shows a "Sponsored" badge
+     no paid slot is used. It must also respect the diversity caps: a sponsored product whose brand already
+     has 2 results (or whose category already has 2, when no category was asked for) is skipped, and if no
+     sponsored product fits, no paid slot is used. (Before 2026-11-27 the slot ignored the caps, so a brand
+     could show 3 times; `npm run test:ranking` caught it.) Switch: `ops.sponsoredOn`. The card shows a "Sponsored" badge
 5. **Reason pick** (`pickReason`): first approved `ReasonLine` for the product by priority:
    interest (matching slug) > gift (recipient gift or occasion) > budget > skill (category present) > age_fit
    > first approved. The text is curated; nothing is generated at query time.

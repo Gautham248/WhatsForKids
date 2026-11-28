@@ -271,7 +271,17 @@ console.log("search age 6-8:", search(d, { age: "6-8" }).ranked.map((r) => d.pro
   ok(gi >= 0 && (gs.ranked[gi].sponsored ? gi === 1 : true), "gear set appears for 6–8; if via the sponsored slot, at position 2");
   ok(!runs.some((x) => x.ranked.some((y) => y.id === "p-magnetic-tiles")), "sponsored but unpublished product never appears");
   const s912 = search(f, { age: "9-12" }).ranked;
-  ok(s912[1]?.id === "p-gear-set" && s912[1].sponsored && s912.length <= 6, "sponsored slot fills position 2 when the product did not rank there on merit");
+  // Tinker already holds 2 of the 9-12 results, so its sponsored gear set must not become a third Tinker card.
+  ok(!s912.some((y) => y.id === "p-gear-set") && s912.filter((y) => f.products.find((p) => p.id === y.id)!.brandId === "b-tinker").length <= 2, "sponsored product skipped when its brand is already at the cap of 2");
+  {
+    const g = makeSeed(new Date(), { synthetic: false });
+    const base = search(g, { age: "9-12" });
+    const brands = base.ranked.map((y) => g.products.find((p) => p.id === y.id)!.brandId);
+    const outside = g.products.find((p) => visibility(g, p).visible && p.ageMax >= 108 && p.ageMin <= 155 && !base.ranked.some((y) => y.id === p.id) && brands.filter((b) => b === p.brandId).length < 2);
+    if (outside) { outside.sponsored = { until: "2999-01-01" }; g.ops.catalogueVersion++; }
+    const paid = search(g, { age: "9-12" }).ranked;
+    ok(!!outside && paid[1]?.id === outside.id && paid[1].sponsored === true && paid.length <= 6, "sponsored slot fills position 2 when the product did not rank there on merit and its brand is under the cap" + (outside ? ` (${outside.id})` : " (no candidate)"));
+  }
   ok(!gs.ranked.some((y) => y.sponsored), "no paid slot used when the sponsored product already ranks on merit");
   ok(!search(f, { age: "6-8", budget: 1000 }).ranked.some((y) => y.id === "p-gear-set"), "sponsored product outside the budget never appears");
   f.products.find((p) => p.id === "p-gear-set")!.sponsored = { until: "2000-01-01" };

@@ -1,0 +1,272 @@
+// Ranking evaluation harness: npm run test:ranking   (or: npx tsx scripts/ranking-eval.ts --compare ['{"interest":25}'])
+//
+// Runs the labelled cases in scripts/ranking-cases.ts against the demo data WITH the synthetic catalogue,
+// at demo-clock offsets 0, +10 and +26 days (on copies of the data), and checks properties:
+//   HARD (exit 1 if any fails): filters hold, no hidden/stale/evidence-missing/unpublished product appears,
+//     no eligible product is dropped, diversity caps, result limit, sponsored rules, budget boundaries,
+//     relax pills instead of a dead end, the budget step, cases parse as labelled, and the deliberate
+//     stale/expiring products drop out exactly on schedule.
+//   REPORTED (provisional, never enforced): expected counts, reason-tag priority, top result has the highest
+//     interest overlap, order changes on a repeated query, sponsored present, top-5 impression share,
+//     zero-result share.
+// The synthetic catalogue is dummy data, so the reported measures say little about real products.
+
+import { makeSeed } from "../lib/seed";
+import { search, clearRankCache, exposure, RANK_WEIGHTS, RankWeights, Ranked, SearchResult } from "../lib/rank";
+import { initialChat, runTurn, Chat } from "../lib/chat";
+import { assertedClaims, daysBetween, evidenceCurrent, STALE_DAYS, todayOf, visibility } from "../lib/gate";
+import { BAND_MONTHS, BUDGETS, CATEGORIES, Data, Product, ReasonTag, Slots, bandLabel, resultLimit } from "../lib/types";
+import { makeSyntheticProducts } from "../lib/synthetic";
+import { RANKING_CASES, RankCase } from "./ranking-cases";
+
+const OFFSETS = [0, 10, 26];
+const now = new Date();
+const BASE = makeSeed(now, { synthetic: true });
+const SYN = makeSyntheticProducts(now).cases;
+const args = process.argv.slice(2);
+const compareAt = args.indexOf("--compare");
+const ALT: RankWeights = compareAt >= 0 ? { ...RANK_WEIGHTS, ...(args[compareAt + 1] && !args[compareAt + 1].startsWith("--") ? JSON.parse(args[compareAt + 1]) : { interest: 25 }) } : RANK_WEIGHTS;
+const verbose = args.includes("--verbose");
+
+// ---------- data copies ----------
+function dataAt(offset: number, patch?: (d: Data) => void): Data {
+  const d = structuredClone(BASE);
+  d.ops.clockOffsetDays = offset;
+  d.ops.llmDisabled = true; // rules only: no model, simulated or real
+  d.ops.parserModel = "simulated";
+  d.impressions = {};
+  patch?.(d);
+  clearRankCache();
+  return d;
+}
+const wide = (d: Data) => { d.ops.limitSpecific = 12; d.ops.limitVague = 12; };
+const roomy = (d: Data) => { d.ops.limitSpecific = 20; d.ops.limitVague = 20; };
+
+// ---------- independent oracles (do not reuse search's own filter code) ----------
+const prod = (d: Data, id: string) => d.products.find((p) => p.id === id)!;
+function hiddenWhy(d: Data, p: Product, offset: number): string | null {
+  if (p.status !== "published") return `status ${p.status}`;
+  if (daysBetween(p.lastCheckedAt, todayOf(d)) > STALE_DAYS) return "stale";
+  if (d.routes[p.id]?.status !== "active") return "no active route";
+  const cur = evidenceCurrent(d, p.id);
+  for (const c of assertedClaims(p, d.profiles[p.id]).claims) if (!cur.some((e) => e.type === c)) return `no current evidence for ${c}`;
+  if (SYN.claimNoEvidence.includes(p.id) || SYN.suspended.includes(p.id) || SYN.noPhoto.includes(p.id) || SYN.noBrand.includes(p.id)) return "deliberately hidden case";
+  if (offset >= 10 && SYN.stale.includes(p.id)) return "deliberately stale case";
+  if (offset >= 26 && SYN.expiring.includes(p.id)) return "deliberately expired case";
+  return null;
+}
+function filterWhy(p: Product, s: Slots): string | null {
+  if (s.age) { const [lo, hi] = BAND_MONTHS[s.age]; if (p.ageMin > hi || p.ageMax < lo) return `age ${p.ageMin}-${p.ageMax}m outside ${s.age}`; }
+  if (s.budget && p.price > s.budget) return `price ${p.price} > ${s.budget}`;
+  if (s.category && p.category !== s.category) return `category ${p.category} ≠ ${s.category}`;
+  if (s.personalisable && !p.personalisation) return "not personalisable";
+  return null;
+}
+function expectedTag(d: Data, p: Product, s: Slots): ReasonTag | undefined {
+  const lines = d.reasons.filter((r) => r.productId === p.id && r.approved);
+  const has = (t: ReasonTag, i?: string) => lines.some((l) => l.tag === t && (!i || l.interest === i));
+  if ((s.interests ?? []).some((i) => has("interest", i))) return "interest";
+  if ((s.recipient === "gift" || s.occasion) && has("gift")) return "gift";
+  if (s.budget && has("budget")) return "budget";
+  if (s.category && has("skill")) return "skill";
+  if (has("age_fit")) return "age_fit";
+  return lines[0]?.tag;
+}
+const overlap = (p: Product, s: Slots) => (s.interests ?? []).filter((i) => p.interests.includes(i)).length;
+
+// ---------- property bookkeeping ----------
+interface Tally { hard: boolean; pass: number; total: number; fails: string[] }
+type Board = Map<string, Tally>;
+const check = (b: Board, name: string, hard: boolean, pass: boolean, detail: string) => {
+  const t = b.get(name) ?? { hard, pass: 0, total: 0, fails: [] };
+  t.total++;
+  if (pass) t.pass++;
+  else t.fails.push(detail);
+  b.set(name, t);
+};
+
+// ---------- running one case ----------
+interface Outcome { slots: Slots; result?: SearchResult; ranked: Ranked[]; reply?: string; pills: string[]; parsed?: Slots; second?: Ranked[]; shownIds: string[] }
+function run(d: Data, c: RankCase): Outcome {
+  if (c.slots) {
+    // Boundary cases isolate the price filter: room for 20 and no diversity caps, so only price decides.
+    const result = c.expect.boundary ? search(d, c.slots, [], { ...RANK_WEIGHTS, maxPerBrand: 99, maxPerCategory: 99 }) : search(d, c.slots);
+    return { slots: c.slots, result, ranked: result.ranked, pills: [], shownIds: result.ranked.map((r) => r.id) };
+  }
+  let chat: Chat = initialChat();
+  const out = runTurn(d, chat, { kind: "text", text: c.text! });
+  chat = out.chat;
+  const last = chat.msgs[chat.msgs.length - 1];
+  const o: Outcome = { slots: chat.slots, result: chat.info?.result, ranked: chat.info?.result?.ranked ?? [], reply: last.text, pills: (last.pills ?? []).map((p) => p.label), parsed: chat.info?.parsed, shownIds: [...(out.shownIds ?? [])] };
+  if (!last.cards?.length) o.ranked = []; // a reply without cards shows nothing, whatever was searched
+  if (c.expect.repeat) {
+    const again = runTurn(d, chat, { kind: "text", text: c.text! });
+    o.second = again.chat.info?.result?.ranked ?? [];
+    o.shownIds.push(...(again.shownIds ?? []));
+  }
+  return o;
+}
+
+function evaluate(d: Data, offset: number, c: RankCase, b: Board, impressions: Record<string, number>): Outcome {
+  const w = c.expect.boundary ? dataAt(offset, roomy) : c.expect.wideLimit ? dataAt(offset, wide) : d;
+  const o = run(w, c);
+  for (const id of o.shownIds) impressions[id] = (impressions[id] ?? 0) + 1;
+  const s = o.slots;
+  const tag = `[${c.id}]`;
+
+  // Case validity: the parser read what the label says.
+  if (c.text && c.expectSlots) {
+    const got = o.parsed ?? {};
+    const bad = Object.entries(c.expectSlots).filter(([k, v]) => JSON.stringify((got as Record<string, unknown>)[k]) !== JSON.stringify(v));
+    check(b, "case parses as labelled", true, !bad.length, `${tag} expected ${JSON.stringify(c.expectSlots)}, parsed ${JSON.stringify(got)}`);
+  }
+
+  // Universal hard checks.
+  const today = todayOf(w);
+  for (const r of o.ranked) {
+    const p = prod(w, r.id);
+    const f = filterWhy(p, s);
+    check(b, "every result passes the filters", true, !f, `${tag} ${r.id}: ${f}`);
+    const h = hiddenWhy(w, p, offset);
+    check(b, "no hidden/stale/no-evidence/unpublished product", true, !h, `${tag} ${r.id}: ${h}`);
+  }
+  if (o.result) {
+    const eligible = w.products.filter((p) => !hiddenWhy(w, p, offset) && !filterWhy(p, s)).length;
+    check(b, "no eligible product dropped (total = oracle)", true, o.result.total === eligible, `${tag} search total ${o.result.total}, oracle ${eligible}`);
+  }
+  if (c.expect.boundary) return boundaryOnly(w, c, o, b, tag); // an isolation probe: caps are off on purpose
+  const perBrand: Record<string, number> = {};
+  const perCat: Record<string, number> = {};
+  for (const r of o.ranked) { const p = prod(w, r.id); perBrand[p.brandId] = (perBrand[p.brandId] ?? 0) + 1; perCat[p.category] = (perCat[p.category] ?? 0) + 1; }
+  const overBrand = Object.entries(perBrand).filter(([, n]) => n > RANK_WEIGHTS.maxPerBrand);
+  check(b, `max ${RANK_WEIGHTS.maxPerBrand} per brand`, true, !overBrand.length, `${tag} ${JSON.stringify(overBrand)} in ${o.ranked.map((r) => `${r.id}${r.sponsored ? "(sponsored)" : ""}`).join(",")}`);
+  if (!s.category) {
+    const overCat = Object.entries(perCat).filter(([, n]) => n > RANK_WEIGHTS.maxPerCategory);
+    check(b, `max ${RANK_WEIGHTS.maxPerCategory} per category (no category asked)`, true, !overCat.length, `${tag} ${JSON.stringify(overCat)} in ${o.ranked.map((r) => `${r.id}${r.sponsored ? "(sponsored)" : ""}`).join(",")}`);
+  }
+  const limit = resultLimit(w.ops, !!(s.age && s.category));
+  check(b, "result count within the limit", true, o.ranked.length <= limit, `${tag} ${o.ranked.length} > ${limit}`);
+  const spons = o.ranked.filter((r) => r.sponsored);
+  check(b, "sponsored: at most 1, labelled, current window", true, spons.length <= 1 && spons.every((r) => (prod(w, r.id).sponsored?.until ?? "") >= today), `${tag} ${spons.map((r) => r.id).join(",")}`);
+  if (c.expect.neverSponsored) check(b, "sponsored: never for expired or non-qualifying", true, !spons.some((r) => c.expect.neverSponsored!.includes(r.id)), `${tag} ${spons.map((r) => r.id).join(",")}`);
+
+  // Reported: reason tag priority on every card.
+  for (const r of o.ranked) {
+    const want = expectedTag(w, prod(w, r.id), s);
+    check(b, "reason tag follows priority", false, r.reason?.tag === want, `${tag} ${r.id}: got ${r.reason?.tag}, expected ${want}`);
+  }
+
+  // Per-case expectations.
+  const e = c.expect;
+  if (e.count !== undefined) check(b, "expected result count", false, o.ranked.length === e.count, `${tag} ${o.ranked.length} ≠ ${e.count}`);
+  if (e.minCount !== undefined) check(b, "expected result count", false, o.ranked.length >= e.minCount, `${tag} ${o.ranked.length} < ${e.minCount}`);
+  if (e.relaxPills) {
+    const relax = o.pills.filter((l) => /^(Any budget|Any category|Not just personalisable)/.test(l));
+    check(b, "no match offers relax pills, not a dead end", true, !o.ranked.length && relax.length > 0, `${tag} ${o.ranked.length} results, pills: ${o.pills.join(" | ")}`);
+  }
+  if (e.budgetStep) {
+    const asked = c.expectSlots?.budget!;
+    const next = BUDGETS[BUDGETS.indexOf(asked) + 1];
+    check(b, "no match steps the budget up one cap", true, o.ranked.length > 0 && s.budget === next && /Here are options up to/.test(o.reply ?? ""), `${tag} budget now ${s.budget}, ${o.ranked.length} results: ${(o.reply ?? "").slice(0, 90)}`);
+  }
+  if (e.topInterest && o.ranked.length) {
+    const top = o.ranked.find((r) => !r.sponsored) ?? o.ranked[0];
+    const best = Math.max(...o.ranked.map((r) => overlap(prod(w, r.id), s)));
+    check(b, "top result has the highest interest overlap", false, overlap(prod(w, top.id), s) === best, `${tag} top ${top.id} overlap ${overlap(prod(w, top.id), s)}, best ${best}`);
+  }
+  if (e.repeat) {
+    const first = o.ranked.map((r) => r.id).join();
+    const second = (o.second ?? []).map((r) => r.id).join();
+    if ((o.result?.total ?? 0) > o.ranked.length) check(b, "repeat query changes the order", false, first !== second, `${tag} same order twice: ${first}`);
+    else if (verbose) console.log(`   ${tag} repeat not checked: every match already fits (${o.result?.total})`);
+  }
+  if (e.wideLimit && o.result) {
+    const uncapped = search(w, s, [], { ...RANK_WEIGHTS, maxPerBrand: 99 }).ranked;
+    const most = Math.max(0, ...Object.values(uncapped.reduce((m: Record<string, number>, r) => { const k = prod(w, r.id).brandId; m[k] = (m[k] ?? 0) + 1; return m; }, {})));
+    if (verbose || offset === 0) console.log(`   ${tag} brand cap ${most > RANK_WEIGHTS.maxPerBrand ? `bit: without it one brand would take ${most} of ${uncapped.length}` : "did not bite"}`);
+  }
+  if (e.sponsoredShown) {
+    const hit = o.ranked.find((r) => r.id === e.sponsoredShown);
+    check(b, "qualifying sponsored product shown (merit or paid slot)", false, !!hit, `${tag} ${e.sponsoredShown} not in ${o.ranked.map((r) => r.id).join(",")}`);
+    if (hit && (verbose || offset === 0)) console.log(`   ${tag} ${e.sponsoredShown} shown ${hit.sponsored ? "in the paid slot (labelled)" : "on merit (no paid slot used)"}`);
+  }
+  return o;
+}
+
+function boundaryOnly(w: Data, c: RankCase, o: Outcome, b: Board, tag: string): Outcome {
+  const e = c.expect;
+  const s = o.slots;
+  if (e.boundary) {
+    const ids = o.ranked.map((r) => r.id);
+    const room = (o.result?.total ?? 0) <= 20;
+    const ok = room && e.boundary.in.length > 0 && e.boundary.in.every((id) => ids.includes(id)) && !e.boundary.out.some((id) => ids.includes(id));
+    check(b, "budget boundary: at the cap in, one rupee over out", true, ok, `${tag} cap ${s.budget}: in ${e.boundary.in.join(",")} out ${e.boundary.out.join(",")} got ${ids.join(",")}${room ? "" : " (more than 20 matches: case invalid)"}`);
+  }
+  return o;
+}
+
+// ---------- drop-out schedule ----------
+function dropOuts(d: Data, offset: number, b: Board) {
+  const vis = (id: string) => visibility(d, prod(d, id)).visible;
+  for (const id of SYN.stale) check(b, "stale products drop out at +10 exactly", true, vis(id) === offset < 10, `${id} visible=${vis(id)} at +${offset}`);
+  for (const id of SYN.expiring) check(b, "expiring products drop out at +26 exactly", true, vis(id) === offset < 26, `${id} visible=${vis(id)} at +${offset}`);
+  const expected = d.products.filter((p) => p.synthetic && p.status === "published" && !SYN.claimNoEvidence.includes(p.id) && !(offset >= 10 && SYN.stale.includes(p.id)) && !(offset >= 26 && SYN.expiring.includes(p.id))).map((p) => p.id).sort().join();
+  const actual = d.products.filter((p) => p.synthetic && vis(p.id)).map((p) => p.id).sort().join();
+  check(b, "nothing else drops out (visible synthetic set as designed)", true, expected === actual, `+${offset}: expected ${expected.split(",").length}, visible ${actual.split(",").length}`);
+}
+
+// ---------- main ----------
+let hardFails = 0;
+const pct = (a: number, b: number) => (b ? `${((a / b) * 100).toFixed(1)}%` : "n/a");
+const finals: Record<string, Slots> = {};
+console.log(`Ranking evaluation: ${RANKING_CASES.length} cases × offsets ${OFFSETS.map((o) => "+" + o).join(", ")}; catalogue ${BASE.products.length} products (${BASE.products.filter((p) => p.synthetic).length} synthetic, DUMMY).`);
+for (const offset of OFFSETS) {
+  const d = dataAt(offset);
+  const b: Board = new Map();
+  const impressions: Record<string, number> = {};
+  dropOuts(d, offset, b);
+  let zero = 0;
+  for (const c of RANKING_CASES) {
+    const o = evaluate(d, offset, c, b, impressions);
+    if (!o.ranked.length) zero++;
+    if (offset === 0) finals[c.id] = o.slots;
+  }
+  console.log(`\n=== Offset +${offset} days (demo today ${todayOf(d)}) ===`);
+  console.log("  " + "property".padEnd(60) + "kind      pass");
+  for (const [name, t] of b) {
+    const failed = t.pass < t.total;
+    if (failed && t.hard) hardFails += t.total - t.pass;
+    console.log(`  ${(failed ? (t.hard ? "✗ " : "△ ") : "✓ ") + name.padEnd(58)}${(t.hard ? "HARD" : "reported").padEnd(10)}${t.pass}/${t.total} (${pct(t.pass, t.total)})`);
+    if (failed) for (const f of t.fails.slice(0, verbose ? 99 : 6)) console.log(`        ${f}`);
+    if (failed && t.fails.length > 6 && !verbose) console.log(`        … ${t.fails.length - 6} more (--verbose)`);
+  }
+  const x = structuredClone(d);
+  x.impressions = impressions;
+  const ex = exposure(x);
+  const warnAt = d.ops.exposureWarnPct ?? 50;
+  console.log(`  Zero-result queries: ${zero}/${RANKING_CASES.length} (${pct(zero, RANKING_CASES.length)}) [reported]`);
+  console.log(`  Top-5 impression share: ${(ex.topShare * 100).toFixed(1)}% of ${ex.total} cards (warn above ${warnAt}%: ${ex.warn ? "WOULD WARN" : "ok"}) [reported]`);
+  if (offset === 0) {
+    console.log("  10 most-shown products:");
+    Object.entries(impressions).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 10).forEach(([id, n], i) => console.log(`    ${String(i + 1).padStart(2)}. ${id.padEnd(22)} ${String(n).padStart(3)}  ${prod(d, id).name} (${prod(d, id).brandId})`));
+    const thin = ex.grid.filter((g) => g.low).map((g) => `${bandLabel(g.band).replace(" years", "")} ${CATEGORIES[g.category]} (${g.n})`);
+    console.log(`  Thin cells (< ${d.ops.minPerCell ?? 3} live products): ${thin.length}\n    ${thin.join("; ")}`);
+  }
+}
+
+if (compareAt >= 0) {
+  const d = dataAt(0);
+  const diff = Object.keys(ALT).filter((k) => ALT[k as keyof RankWeights] !== RANK_WEIGHTS[k as keyof RankWeights]).map((k) => `${k} ${RANK_WEIGHTS[k as keyof RankWeights]} → ${ALT[k as keyof RankWeights]}`);
+  console.log(`\n=== Compare (offset +0): ${diff.join(", ") || "no difference"} ===`);
+  let changed = 0;
+  for (const c of RANKING_CASES) {
+    const s = finals[c.id];
+    const a = search(d, s, [], RANK_WEIGHTS).ranked.slice(0, 3).map((r) => r.id);
+    const z = search(d, s, [], ALT).ranked.slice(0, 3).map((r) => r.id);
+    if (a.join() !== z.join()) { changed++; console.log(`  ${c.id.padEnd(26)} ${a.join(",").padEnd(40)} → ${z.join(",")}`); }
+  }
+  console.log(`  ${changed}/${RANKING_CASES.length} queries changed their top 3. Default weights unchanged (provisional).`);
+}
+
+console.log(hardFails ? `\n${hardFails} HARD CHECK(S) FAILED` : "\nALL HARD CHECKS PASS");
+process.exit(hardFails ? 1 : 0);

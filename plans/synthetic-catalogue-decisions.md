@@ -213,6 +213,106 @@ Owner sign-off on 2026-11-27: "Commit this phase and move to the next phase."
 - **Why:** the snapshot proves nothing changed today. The smoke tests stop a future edit from changing the
   defaults by accident.
 
+## Phase 3: evaluation harness
+
+Owner sign-off on 2026-11-27: "Commit this phase and move to the next phase." D18 below was asked about
+separately, because a hard check could only pass by changing ranking.
+
+### D18. The sponsored slot now respects the diversity caps (asked; the owner chose "respect caps")
+- **What:** `search()` in `lib/rank.ts` now skips a sponsored product whose brand already has
+  `maxPerBrand` results. When no category was asked for, it also skips one whose category already has
+  `maxPerCategory`. If no sponsored product fits, no paid slot is used. Organic results are untouched.
+- **Why:** the harness's "max 2 per brand" hard check failed for "something for an 11 year old" and
+  "festival gift for a 9 year old" at every clock offset. Tinker already held 2 results, and its sponsored
+  Gear builder set was inserted as a third. Paying was a way past the diversity rule.
+- **Options offered:**
+  - respect caps (chosen);
+  - let the paid card displace the brand's lowest organic card (a bigger change, since payment then
+    removes an organic result);
+  - exempt sponsored cards from the caps (no code change; the rule would just say payment can get past
+    the cap).
+- **Effect, measured against the Phase 2 snapshot:** 160 of 10,560 result sets changed.
+  - In 150, the cap-breaking paid slot is gone and the next organic result takes its place.
+  - In 10, a different sponsored product fills the slot.
+  - On fresh queries, the organic order never changed. 51 repeat queries differ only because the set of
+    already-shown products differed.
+- **Smoke test replaced:** "sponsored slot fills position 2" asserted the old behaviour, using Tinker's
+  gear set for 9-12. It became two tests:
+  - a sponsored product is skipped when its brand is at the cap;
+  - the paid slot still fills position 2 when the brand is under the cap. The test picks a qualifying
+    product outside the top 6 at run time.
+- **Docs:** `docs/docs/04-ranking-and-gate.md` and `app/how-it-works/page.tsx` were updated. The How it works
+  example moved from "a 9 year old" to "a 5 year old"; the 9-year-old search no longer shows the paid slot.
+
+### D19. Which checks are hard and which are only reported
+- **What:**
+  - **Hard (exit 1):**
+    - every result passes the filters;
+    - no hidden, stale, missing-evidence or unpublished product;
+    - no eligible product is dropped (search's `total` equals an independent recount);
+    - brand and category caps;
+    - result count within the limit;
+    - sponsored: at most 1, labelled, current window, never an expired or non-qualifying one;
+    - budget boundaries;
+    - relax pills instead of a dead end;
+    - the budget step-up;
+    - each case parses as labelled;
+    - the drop-out schedule.
+  - **Reported:**
+    - expected counts;
+    - reason-tag priority;
+    - top result has the highest interest overlap;
+    - order changes on a repeated query;
+    - a qualifying sponsored product is shown;
+    - top-5 impression share;
+    - zero-result share.
+- **Why:** the brief listed filters, hidden products, diversity caps and boundary cases as hard, and
+  top-5 share and zero-result share as provisional. The other hard checks are either rules the product
+  already promises (limit, sponsored, no dead end, the budget step) or harness integrity (parsing, drop-out
+  schedule). Expected counts depend on catalogue depth, so on dummy data they are information, not a rule.
+
+### D20. The checks don't reuse the code they check
+- **What:** `ranking-eval.ts` has its own filter check (age overlap from `BAND_MONTHS`, price, category,
+  personalisation) and its own visibility check (status, staleness, route, every asserted claim has current
+  evidence, plus the generator's list of deliberate cases). It recounts eligible products and compares that
+  with `search().total`.
+- **Why:** if the harness called `search()`'s own filters, a filter bug would pass its own test. The recount
+  also catches a product being wrongly dropped, which looking only at the results can't.
+
+### D21. Text cases run through the real chat path, with the model off
+- **What:** text cases call `runTurn` on a fresh chat, with `ops.llmDisabled = true` (rules only). Slot cases
+  call `search()` directly. Each text case has an `expectSlots`; if the rules read something else, a hard
+  "case parses as labelled" check fails.
+- **Why:**
+  - The no-match budget step and the relax pills only exist in `runTurn`, so they can't be tested through
+    `search()`.
+  - Turning the model off keeps the run free and deterministic.
+  - `expectSlots` stops a parser change from quietly turning a case into a different query.
+- **Rewording:** "gift for my nephew who is 3" was reworded to "gift for my 3 year old nephew", because the
+  rules drop the age in the first form. See finding F4.
+
+### D22. Boundary cases isolate the price filter
+- **What:** boundary cases run with room for 20 results and both diversity caps off (a weights override).
+  They then check that the products exactly at the cap appear and the ones a rupee over don't.
+- **Why:** with the normal limit and caps, a boundary product can be missing because of the brand cap or
+  the result limit rather than its price. That makes the check meaningless. The first run showed this: the
+  ₹5,000 STEM case had more than 12 matches.
+
+### D23. The sponsored expectation is "shown", not "labelled"
+- **What:** the reported check is "the qualifying sponsored product is shown, on merit or in the paid slot".
+  The run says which:
+  - syn-020 for its age band and category: on merit;
+  - syn-020 for its age band only: in the paid slot.
+- **Why:** by design, no paid slot is used when the sponsored product already ranks on merit. The first
+  version expected a label and failed for the right behaviour.
+
+### D24. `--compare` default
+- **What:** `--compare` with no argument compares the defaults with interest 25. `--compare '<json>'` compares
+  any partial weight set. It prints the queries whose top 3 changed. The defaults are never changed.
+- **Finding:** interest 15 → 25 changed 0 of 48 top-3s, and gift 20 with age-fit max 10 changed 1. On this
+  catalogue the filters decide far more than the weights, so tuning weights on synthetic data would teach
+  little. This supports keeping them provisional.
+
 ## Findings (not fixed; for the owner to decide)
 
 - **F1. `visibility()` checks less than the publish gate.** A published product stays visible to parents
@@ -229,3 +329,8 @@ Owner sign-off on 2026-11-27: "Commit this phase and move to the next phase."
   days; the Ops page note says +7. It is checked 24 days ago, so it goes stale at +7.
 - **F3. `config/CLARIFY-CONFIRM-DETAIL.md` and `scripts/session-start.sh` are missing** from dev-agent-skills,
   although `AGENTS.md` points at both. The checks were run by hand this session.
+- **F4. "who is 3" loses the age.** The rules parser reads "gift for my nephew who is 3" with no age (only
+  recipient and gender). "my 3 year old nephew" works. Parser work was out of scope here.
+- **F5. The brand cap shrinks big result lists.** For "3-5 building" with room for 12, only 5 results come back
+  (4 at +26). Seven of the cell's products are Alder's, and the cap of 2 removes the rest. With real
+  products, a dense cell dominated by a few brands will look thin to parents.
