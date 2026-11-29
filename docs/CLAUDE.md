@@ -29,9 +29,10 @@ deliberately plain TypeScript with no browser dependencies so it can be lifted i
     npm run dev          # http://localhost:3000
     npm run test:logic   # scripts/smoke.ts: parser, ranking, gate, scraper (no browser needed)
     npm run test:golden  # scripts/golden.ts: parser accuracy on 214 labelled messages (--strict for targets)
+    npm run test:ranking # scripts/ranking-eval.ts: ranking properties on the synthetic catalogue (--compare for weights)
     npm run build        # must stay green
 
-Node >= 20. Next 16, React 19, TypeScript, plain CSS. There is no test runner other than the two `tsx` scripts.
+Node >= 20. Next 16, React 19, TypeScript, plain CSS. There is no test runner other than the three `tsx` scripts.
 
 ## Rules for working in this repo
 
@@ -48,7 +49,8 @@ Node >= 20. Next 16, React 19, TypeScript, plain CSS. There is no test runner ot
 5. **Age band is curator-set, never scraped.** The scraper may *suggest* one; it must not set it.
 6. **Controlled vocabulary.** Category, interest, band and budget values come from `lib/types.ts`.
    If you add one, update the parser dictionaries, seed data, and `docs/schema.sql` seed rows together.
-7. **Run `npm run test:logic`, `npm run test:golden` and `npm run build` after any change in `lib/`.**
+7. **Run `npm run test:logic`, `npm run test:golden` and `npm run build` after any change in `lib/`** (and
+   `npm run test:ranking` after any change to ranking, the gate or the seed).
    Add a case to `scripts/smoke.ts` (or a labelled message to `scripts/golden-cases.ts`) for any new
    behaviour. Do not run `npm run build` while `npm run dev` is running: it overwrites `.next`.
 8. If you change the shape of saved data (`Data`, `Ops`), bump `DATA_VERSION` in `lib/seed.ts` and the `KEY`

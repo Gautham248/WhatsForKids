@@ -313,6 +313,36 @@ separately, because a hard check could only pass by changing ranking.
   catalogue the filters decide far more than the weights, so tuning weights on synthetic data would teach
   little. This supports keeping them provisional.
 
+## Phase 4: tests and docs
+
+Owner sign-off on 2026-11-28: "Commit this phase and move to the next phase."
+
+### D25. Smoke tests are tied to the generator's own case list
+- **What:** the new smoke tests read `makeSyntheticProducts().cases` rather than hard-coding `syn-` ids.
+  - Determinism: two runs with base dates 3 days apart must give identical ids and identical products;
+    only the dates may differ.
+  - The visible count must fall by exactly 3 at +10 and 3 more at +26.
+  - Boundary products are checked with the price filter isolated (room for 20, no caps), as in D22.
+- **Why:** if the layout tables in `lib/synthetic.ts` change, the tests follow the generator's own list
+  instead of breaking on renamed ids. Running determinism across different base dates shows that only
+  dates depend on the clock.
+
+### D26. The weights test was not repeated
+- **What:** the brief's Phase 4 asks for a test that the weights refactor changes nothing. That test went in
+  during Phase 2 (D17): scores are pinned to the old formula, with its literal numbers inside the test.
+- **Why:** a second copy would only duplicate it.
+
+### D27. Doc and page changes
+- **What:**
+  - `06-demo-internals.md`: file map (`lib/synthetic.ts`, the three test scripts), the v6 key and v5
+    carry-over, the Ops switch, the run commands.
+  - `07-experiments.md`: a harness paragraph for B1-B4, `--compare` examples for B1 and B3, gift cases for
+    B2, the cache-key note for B4.
+  - `docs/CLAUDE.md`: `test:ranking` in the commands, and rule 7 says to run it after ranking, gate or seed
+    changes.
+  - How it works: one "Synthetic test catalogue" entry in the click-through table.
+- **Why:** the brief, plus the owner's standing wish to keep How it works in step with behaviour.
+
 ## Findings (not fixed; for the owner to decide)
 
 - **F1. `visibility()` checks less than the publish gate.** A published product stays visible to parents

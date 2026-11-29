@@ -35,18 +35,31 @@ text yields only valid slots; timeout falls back to rules and asks the one missi
 
 ## B. Ranking
 
-**B1. Weight tuning.** Edit weights in `score()` (`lib/rank.ts`). Use the Inspector to compare score parts.
+B1 to B4 now have a harness: `npm run test:ranking` (`scripts/ranking-eval.ts`) runs 48 labelled cases from
+`scripts/ranking-cases.ts` against the synthetic catalogue at clock offsets 0, +10 and +26, fails on any hard
+property (filters, hidden products, diversity caps, boundaries, sponsored rules, no dead ends) and reports
+the provisional ones (reason-tag priority, interest overlap, repeat reordering, top-5 impression share,
+zero-result share). The synthetic catalogue is dummy data: use it to test mechanics, not to settle weights.
+
+**B1. Weight tuning.** All weights live in `RANK_WEIGHTS` (`lib/rank.ts`). Try a set without editing code:
+`npx tsx scripts/ranking-eval.ts --compare '{"interest":25,"gift":15}'` prints every query whose top 3 changes.
+On the synthetic catalogue interest 15 → 25 changes none, because the filters decide most results. Use the
+Inspector to compare score parts.
 Check no gender or protected-class logic creeps in.
 
 **B2. Occasion filter.** Make `occasion` actually affect results (e.g. return gifts under a price, or
-`product_occasion`). Add to `candidates()` and `slotKey`; add seed data.
+`product_occasion`). Add to `candidates()` and `slotKey`; add seed data. The `gift` cases in
+`scripts/ranking-cases.ts` (birthday, return gift, festival) are the place to add expectations first.
 
 **B3. Diversity limits.** Change max-per-brand/category (default 2) and see how many results survive on thin
-slices; consider relaxing before showing "no match".
+slices; consider relaxing before showing "no match". `--compare '{"maxPerBrand":3}'` shows the effect; the
+`brand-building-4-wide` case shows the cap cutting a 12-slot list for "3-5 building" to 5 results, because one
+brand holds 7 of that cell's products.
 
 **B4. Cache behaviour.** Watch HIT/MISS in the Inspector; confirm `catalogueVersion` bumps invalidate after
 publish, price approval and evidence change, and that "already shown" demotion does not pollute the shared
-cache.
+cache. A weights override adds `:w<fingerprint>` to the key (default keys are unchanged); a smoke test checks
+that an override never leaks into the default entry.
 
 ## C. Vocabulary (the contract)
 

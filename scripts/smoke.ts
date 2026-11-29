@@ -1,5 +1,6 @@
 // Logic smoke test: npm run test:logic
-import { makeSeed } from "../lib/seed";
+import { makeSeed, reseedCatalogue } from "../lib/seed";
+import { makeSyntheticProducts, SYN_MISSING_BRAND } from "../lib/synthetic";
 import { rulesParse, needsLlm, llmParse, missingSlots, validateModelSlots, mergeModelBelowRules, MODEL_SLOT_SCHEMA } from "../lib/parser";
 import { regression, refreshBrand, scrapeUrl } from "../lib/scraper";
 import { initialChat, runTurn, planTextTurn, Act } from "../lib/chat";
@@ -9,7 +10,7 @@ import { parseSalesCsv } from "../lib/csv";
 import { encodeWishlist, decodeWishlist, WISHLIST_TITLES } from "../lib/wishlist";
 import { profilePills } from "../lib/chat";
 import { search, countImpressions, exposure, clearRankCache, RANK_WEIGHTS } from "../lib/rank";
-import { BAND_MONTHS, Slots } from "../lib/types";
+import { BAND_MONTHS, Slots, bandOf } from "../lib/types";
 
 let fails = 0;
 const ok = (c: unknown, m: string) => { if (!c) { fails++; console.log("FAIL", m); } else console.log("ok  ", m); };
@@ -463,6 +464,50 @@ console.log("search age 6-8:", search(d, { age: "6-8" }).ranked.map((r) => d.pro
   const alt = search(e, { age: "3-5", category: "building" }, [], { ...RANK_WEIGHTS, category: 41 });
   ok(/:w/.test(alt.key) && !/:w/.test(dflt.key) && alt.ranked.every((r) => r.parts.category === 41), "weights: a different override gets its own cache key and is used");
   ok(search(e, { age: "3-5", category: "building" }).ranked.every((r) => r.parts.category === 40), "weights: the override did not leak into the default cache entry");
+}
+// synthetic catalogue (lib/synthetic.ts): deterministic, flagged, and the deliberate cases behave as designed
+{
+  const base = new Date();
+  const a = makeSyntheticProducts(base), b = makeSyntheticProducts(new Date(base.getTime() + 3 * 86400000));
+  ok(a.products.length >= 180 && a.products.map((p) => p.id).join() === b.products.map((p) => p.id).join(), `synthetic: two runs give identical ids (${a.products.length} products)`);
+  ok(JSON.stringify(a.products.map((p) => [p.name, p.price, p.brandId, p.category, p.ageMin, p.ageMax, p.interests, p.status])) === JSON.stringify(b.products.map((p) => [p.name, p.price, p.brandId, p.category, p.ageMin, p.ageMax, p.interests, p.status])), "synthetic: two runs give identical products (only dates follow the base date)");
+  const on = makeSeed(base), off = makeSeed(base, { synthetic: false });
+  ok(on.products.filter((p) => p.id.startsWith("syn-")).every((p) => p.synthetic === true) && on.products.filter((p) => !p.id.startsWith("syn-")).every((p) => !p.synthetic), "synthetic: every syn- product carries the flag, and only those");
+  ok(off.products.every((p) => !p.synthetic) && !off.brands.some((x) => x.id.startsWith("b-syn-")) && off.ops.syntheticCatalogue === false && on.ops.syntheticCatalogue === true, "synthetic off: hand-made catalogue only");
+  const c = a.cases;
+  ok(c.stale.length === 3 && c.expiring.length === 3 && c.suspended.length === 2 && c.noPhoto.length === 2 && c.noBrand.length === 2 && c.claimNoEvidence.length === 4, "synthetic: 3 stale, 3 expiring, 2 suspended, 2 no photo, 2 no brand, 4 claims without evidence");
+  const at = (n: number) => { const d = makeSeed(base); d.ops.clockOffsetDays = n; return d; };
+  const visibleIds = (d: ReturnType<typeof makeSeed>) => new Set(d.products.filter((p) => p.synthetic && visibility(d, p).visible).map((p) => p.id));
+  const v0 = visibleIds(at(0)), v10 = visibleIds(at(10)), v26 = visibleIds(at(26));
+  const published = on.products.filter((p) => p.synthetic && p.status === "published").length;
+  ok(v0.size === published - 4 && v10.size === v0.size - 3 && v26.size === v10.size - 3, `synthetic: visible ${v0.size} → ${v10.size} at +10 → ${v26.size} at +26`);
+  ok(c.stale.every((id) => v0.has(id) && !v10.has(id)) && c.expiring.every((id) => v10.has(id) && !v26.has(id)), "synthetic: stale hidden from +10, expiring hidden from +26");
+  ok(c.claimNoEvidence.every((id) => !v0.has(id)) && c.suspended.every((id) => !v0.has(id)), "synthetic: claims without evidence and suspended products never visible");
+  const gate = (id: string, key: string) => publishGate(on, on.products.find((p) => p.id === id)!).find((g) => g.key === key)?.ok;
+  ok(c.noPhoto.every((id) => gate(id, "photo") === false) && c.noBrand.every((id) => gate(id, "name") === false && on.products.find((p) => p.id === id)!.brandId === SYN_MISSING_BRAND), "synthetic: gate blocks no-photo and no-brand products");
+  ok(c.claimNoEvidence.every((id) => gate(id, "evidence") === false), "synthetic: gate blocks claims without evidence");
+
+  // budget boundaries: a product priced exactly at the cap is in, one rupee over is out
+  const priced = (n: number) => c.boundary.map((id) => on.products.find((p) => p.id === id)!).filter((p) => p.price === n);
+  // Price filter in isolation: room for 20 results and no diversity caps, so only price decides.
+  const roomy = structuredClone(on);
+  roomy.ops.limitSpecific = 20;
+  roomy.ops.catalogueVersion += 50;
+  const eligible = (cap: 500 | 1000, p: { id: string; category: string; ageMin: number }) =>
+    search(roomy, { age: bandOf(p.ageMin), category: p.category, budget: cap }, [], { ...RANK_WEIGHTS, maxPerBrand: 99, maxPerCategory: 99 }).ranked.some((r) => r.id === p.id);
+  ok(priced(499).every((p) => eligible(500, p)) && priced(500).every((p) => eligible(500, p)) && priced(501).every((p) => !eligible(500, p)), "boundary: ₹499 and ₹500 in under ₹500, ₹501 out");
+  ok(priced(1000).every((p) => eligible(1000, p)) && priced(1001).every((p) => !eligible(1000, p)) && priced(501).every((p) => eligible(1000, p)), "boundary: ₹1,000 in under ₹1,000, ₹1,001 out");
+
+  // the Ops switch rebuilds the catalogue only
+  const mine = makeSeed(base);
+  mine.user = { id: "u1", name: "Parent", email: "p@example.com" };
+  mine.saved = ["p-kite", c.boundary[0]];
+  mine.history = [{ id: "h1", at: "2026-11-01", slots: { age: "3-5" }, productIds: ["p-kite"] }];
+  mine.ops.limitVague = 4;
+  const flipped = reseedCatalogue(mine, base, false);
+  ok(flipped.user?.name === "Parent" && flipped.saved.join() === "p-kite" && flipped.history.length === 1 && flipped.ops.limitVague === 4 && !flipped.products.some((p) => p.synthetic) && flipped.ops.catalogueVersion === mine.ops.catalogueVersion + 1, "switch off: keeps account, history, settings; drops saved syn- ids and synthetic products");
+  const back = reseedCatalogue(flipped, base, true);
+  ok(back.products.length === mine.products.length && back.ops.syntheticCatalogue === true && back.user?.name === "Parent", "switch on again: synthetic products back, account kept");
 }
 console.log(fails ? `${fails} FAILED` : "ALL OK");
 process.exit(fails ? 1 : 0);

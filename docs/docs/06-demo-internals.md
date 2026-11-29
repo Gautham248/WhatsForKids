@@ -5,7 +5,8 @@
 | Path | Role |
 | --- | --- |
 | `lib/types.ts` | All types, vocabularies (BANDS, BUDGETS, CATEGORIES, INTERESTS), status stages, `Data` root object |
-| `lib/seed.ts` | `makeSeed(now)`: 6 brands (Banyan's authorisation expired on purpose), ~27 products across all stages, evidence, profiles, reason lines, routes, status log. `DATA_VERSION` = saved-data version |
+| `lib/seed.ts` | `makeSeed(now, { synthetic })`: 6 brands (Banyan's authorisation expired on purpose), ~27 hand-made products across all stages, evidence, profiles, reason lines, routes, status log; appends the synthetic catalogue when `synthetic` is true (the default). `reseedCatalogue` rebuilds the catalogue while keeping the person's own data. `DATA_VERSION` = saved-data version (6) |
+| `lib/synthetic.ts` | `makeSyntheticProducts(base)`: about 200 generated **dummy** products (ids `syn-`, `synthetic: true`, brands `b-syn-*`) with a seeded PRNG, so the same catalogue comes out every run. Planned dense and thin cells, brand skew, boundary prices, and deliberate stale, expiring, suspended, no-photo, no-brand and claim-without-evidence cases (listed at the top of the file and returned as `cases`). Never export to a production database |
 | `lib/fixtures.ts` | 10 dated saved brand pages (Shopify JSON, JSON-LD, CSV, custom HTML) generated from specs |
 | `lib/parser.ts` | Rules parser (normaliser, negation, conflicts, corrections, confidence), when to call a model, simulated model parser, real-model schema/validation/merge, cache key, missing-detail list, related search for advice |
 | `lib/lexicon.ts` | Word lists for the parser: categories, interests, Hinglish, number words, negation cues |
@@ -25,7 +26,9 @@
 | `app/w/[code]` | Public shareable wishlist page |
 | `app/how-it-works` | Two-lane diagram, real-vs-faked table, B2/B3/B4/B5 click scripts, cost sketch |
 | `app/admin/*` | Pipeline board, product editor (`p/[id]`), scraper, diff queue, CSV, events, ops |
-| `scripts/smoke.ts` | The only automated test (`npm run test:logic`) |
+| `scripts/smoke.ts` | Logic smoke tests (`npm run test:logic`) |
+| `scripts/golden.ts`, `golden-cases.ts` | Parser accuracy on labelled messages (`npm run test:golden`) |
+| `scripts/ranking-eval.ts`, `ranking-cases.ts` | Ranking evaluation on the synthetic catalogue at clock offsets 0, +10, +26 (`npm run test:ranking`; `--compare` for weight sets) |
 
 ## State model
 
@@ -34,7 +37,7 @@
   (`children[]`), consents, deletion requests, impressions, chat sessions, brand sales, and `ops`.
 - `useApp()` exposes `d` (data), `update(fn)` (mutate a draft then persist), `chat`, `chatId`,
   `send(text, acts?)`, `act(action)`, `newChat()`, `reset()`, login helpers and `toast`.
-- Persistence: `localStorage["wfk-demo-v5"]` (bumped with `DATA_VERSION` in `lib/seed.ts` on each saved-shape change). Browser-only extras:
+- Persistence: `localStorage["wfk-demo-v6"]` (bumped with `DATA_VERSION` in `lib/seed.ts` on each saved-shape change). Saved v5 data is carried forward once: account, saved items, history, child profiles, consents, events, sales and Ops settings are kept and the catalogue is rebuilt. Browser-only extras:
   `wfk-guest-day` (guest typed messages today on this device) and `wfk-bought-<code>` (wishlist marks). Seed version `v` mismatch -> reseed. Every visitor has an
   independent copy, so a shared Vercel link never mixes people's changes.
 - `runTurn` returns `{ chat, shownIds, llmCostRs, history? }`; the store counts impressions from
@@ -51,7 +54,8 @@
 | Model daily cap / monthly budget (`dailyCapRs`, `monthlyBudgetRs`) | Alerts at 50/80/100%; 100% switches the model off |
 | Result counts (`limitSpecific`, `limitVague`) | 3 / 6 by default, 1–12 |
 | Guest messages per device per day (`guestDailyCap`) | Across chats; then a sign-in prompt (pills still work) |
-| Sponsored slot on (`sponsoredOn`) | Master switch for the position-2 paid slot |
+| Sponsored slot on (`sponsoredOn`) | Master switch for the position-2 paid slot (never breaks the 2-per-brand/category caps) |
+| Synthetic catalogue (`syntheticCatalogue`) | On by default: adds about 200 generated test products. Switching rebuilds the catalogue only (product, evidence and approval edits are lost; account, saved items, history, child profiles and Ops settings are kept) |
 | Exposure warning % / minimum per cell | Thresholds for the Exposure and catalogue-depth panel |
 | Break adapter (`breakAdapter`) | Makes regression fail (simulated adapter bug) |
 | Guest / signed-in turn cap | Tests the guard message and sign-in prompt |
@@ -63,6 +67,9 @@
     npm install
     npm run dev
     npm run test:logic       # fast, no browser
+    npm run test:golden      # parser accuracy floor
+    npm run test:ranking     # ranking properties on the synthetic catalogue; exits 1 on a hard failure
+    npx tsx scripts/ranking-eval.ts --compare '{"interest":25}'   # which queries change their top 3
     npm run build            # must be green before deploy
 
 Deploy: `vercel deploy --prod` from this folder (linked to the `whatsforkidsdemo` project; no env vars).
