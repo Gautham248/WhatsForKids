@@ -88,6 +88,9 @@ export const GIFT_PEOPLE = ["nephew", "niece", "cousin", "friend", "grandson", "
 export const GIFT_WORDS = ["gift", "present", "birthday", "bday", "return gift", "tohfa", "tohfe", "janamdin", "janmdin"];
 export const OWN_PEOPLE = ["son", "daughter", "kid", "child", "toddler", "baby", "boy", "girl", "little one"];
 export const OWN_HINGLISH = ["beta", "bete", "beti", "mera beta", "meri beti", "mere bete"];
+/** Hinglish "<relative> ka/ki/ke <child>": someone else's child, so a gift (D35). */
+export const HINGLISH_RELATIVES = ["bhai", "bhaiya", "bhaiyya", "bhabhi", "didi", "behen", "bahen", "behan", "dost", "saheli", "chacha", "chachi", "mama", "mami", "mausi", "masi", "bua", "fufa", "padosi", "padosan"];
+export const HINGLISH_CHILDREN = ["beta", "bete", "beti", "bachcha", "baccha", "bachche", "bacche", "bachchi", "bacchi", "ladka", "ladke", "ladki"];
 export const BOY_WORDS = ["boy", "boys", "son", "sons", "nephew", "nephews", "grandson", "grandsons", "godson", "brother", "him", "he", "hes", "his", "beta", "bete", "ladka", "ladke", "bhatija", "bhatije", "bhanja", "bhanje"];
 export const GIRL_WORDS = ["girl", "girls", "daughter", "daughters", "niece", "nieces", "granddaughter", "granddaughters", "goddaughter", "sister", "her", "she", "shes", "beti", "ladki", "bhatiji", "bhanji", "bachchi", "bacchi"];
 export const BIRTHDAY_WORDS = ["birthday", "bday", "janamdin", "janmdin", "janam din"];

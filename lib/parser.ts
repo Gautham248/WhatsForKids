@@ -11,7 +11,7 @@
 import { Band, BANDS, BudgetCap, BUDGETS, Gender, Occasion, Recipient, Slots, CATEGORIES, INTERESTS, bandLabel, budgetLabel } from "./types";
 import {
   BIRTHDAY_WORDS, BOY_WORDS, BUDGET_WORDS, CAT_WORDS, FESTIVAL_WORDS, GIFT_PEOPLE, GIFT_WORDS, GIRL_WORDS, HI_NUM,
-  HUNDRED_WORDS, INT_WORDS, LIFE_STAGES, NUM_SCALE, NUM_WORDS, OWN_HINGLISH, OWN_PEOPLE, PRODUCT_NOUNS, SPELLING, STOP,
+  HINGLISH_CHILDREN, HINGLISH_RELATIVES, HUNDRED_WORDS, INT_WORDS, LIFE_STAGES, NUM_SCALE, NUM_WORDS, OWN_HINGLISH, OWN_PEOPLE, PRODUCT_NOUNS, SPELLING, STOP,
   THOUSAND_WORDS, YEAR_WORDS, NOT_TYPOS, NEG_BEFORE, NEG_AFTER, NOT_NEGATED_AFTER_NO, SCOPE_END, NEG_FILLER, PRONOUNS,
 } from "./lexicon";
 
@@ -260,6 +260,8 @@ const GIFT_RE = new RegExp(`\\b(${alt([...GIFT_WORDS, ...GIFT_PEOPLE], true)})\\
 const OWN_RE = new RegExp(`\\bmy (?:[\\d.]+\\s*-?\\s*(?:${YEARS_UNIT}|months?|mos?)?\\s*-?\\s*(?:old\\s+)?)?(${alt(OWN_PEOPLE)})s?\\b|\\b(${alt(OWN_HINGLISH)})\\b`);
 /** "my sister's son", "friend's kid": someone else's child, so a gift. The apostrophe is gone after norm(). */
 const RELATIVE_CHILD_RE = new RegExp(`\\b(?:${alt(["sister", "brother", "friend", "cousin", "neighbour", "neighbor", "colleague", "aunt", "aunty", "auntie", "uncle"])})s\\s+(?:${alt(OWN_PEOPLE)})s?\\b`);
+/** "bhai ka beta", "didi ki beti", "mere dost ke bete": the Hinglish form of the line above (D35). */
+const HINGLISH_RELATIVE_CHILD_RE = new RegExp(`\\b(?:${alt(HINGLISH_RELATIVES)})\\s+(?:ka|ki|ke)\\s+(?:${alt(HINGLISH_CHILDREN)})\\b`);
 const BOY_RE = new RegExp(`\\b(${alt(BOY_WORDS)})\\b`);
 const GIRL_RE = new RegExp(`\\b(${alt(GIRL_WORDS)})\\b`);
 const BIRTHDAY_RE = new RegExp(`\\b(${alt(BIRTHDAY_WORDS)})\\b`);
@@ -458,7 +460,7 @@ export function rulesParse(text: string): Parse {
   }
 
   let recipient: Recipient | undefined;
-  const gift = tm.match(RELATIVE_CHILD_RE)?.[0] ?? tm.match(GIFT_RE)?.[0];
+  const gift = tm.match(RELATIVE_CHILD_RE)?.[0] ?? tm.match(HINGLISH_RELATIVE_CHILD_RE)?.[0] ?? tm.match(GIFT_RE)?.[0];
   const own = gift ? undefined : tm.match(OWN_RE)?.[0];
   if (gift) recipient = "gift";
   else if (own) recipient = "own";

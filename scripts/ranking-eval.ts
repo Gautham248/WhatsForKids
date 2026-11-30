@@ -151,14 +151,30 @@ function evaluate(d: Data, offset: number, c: RankCase, b: Board, impressions: R
     check(b, "no eligible product dropped (total = oracle)", true, o.result.total === eligible, `${tag} search total ${o.result.total}, oracle ${eligible}`);
   }
   if (c.expect.boundary) return boundaryOnly(w, c, o, b, tag); // an isolation probe: caps are off on purpose
+  // Diversity caps with backfill (D33). The caps hold over every non-backfill card (sponsored included). A card
+  // marked backfill must really be over a cap, and must come after every capped pick. Backfill exists only to fill
+  // room, so the list is full whenever enough products are eligible.
   const perBrand: Record<string, number> = {};
   const perCat: Record<string, number> = {};
-  for (const r of o.ranked) { const p = prod(w, r.id); perBrand[p.brandId] = (perBrand[p.brandId] ?? 0) + 1; perCat[p.category] = (perCat[p.category] ?? 0) + 1; }
+  const capped = o.ranked.filter((r) => !r.backfill);
+  const filled = o.ranked.filter((r) => r.backfill);
+  for (const r of capped) { const p = prod(w, r.id); perBrand[p.brandId] = (perBrand[p.brandId] ?? 0) + 1; perCat[p.category] = (perCat[p.category] ?? 0) + 1; }
+  const list = () => o.ranked.map((r) => `${r.id}${r.sponsored ? "(sponsored)" : r.backfill ? "(backfill)" : ""}`).join(",");
   const overBrand = Object.entries(perBrand).filter(([, n]) => n > RANK_WEIGHTS.maxPerBrand);
-  check(b, `max ${RANK_WEIGHTS.maxPerBrand} per brand`, true, !overBrand.length, `${tag} ${JSON.stringify(overBrand)} in ${o.ranked.map((r) => `${r.id}${r.sponsored ? "(sponsored)" : ""}`).join(",")}`);
+  check(b, `max ${RANK_WEIGHTS.maxPerBrand} per brand before backfill`, true, !overBrand.length, `${tag} ${JSON.stringify(overBrand)} in ${list()}`);
   if (!s.category) {
     const overCat = Object.entries(perCat).filter(([, n]) => n > RANK_WEIGHTS.maxPerCategory);
-    check(b, `max ${RANK_WEIGHTS.maxPerCategory} per category (no category asked)`, true, !overCat.length, `${tag} ${JSON.stringify(overCat)} in ${o.ranked.map((r) => `${r.id}${r.sponsored ? "(sponsored)" : ""}`).join(",")}`);
+    check(b, `max ${RANK_WEIGHTS.maxPerCategory} per category before backfill (no category asked)`, true, !overCat.length, `${tag} ${JSON.stringify(overCat)} in ${list()}`);
+  }
+  if (filled.length) {
+    const lastCapped = Math.max(-1, ...o.ranked.map((r, i) => (!r.backfill && !r.sponsored ? i : -1)));
+    const firstFill = o.ranked.findIndex((r) => r.backfill);
+    const genuine = filled.every((r) => { const p = prod(w, r.id); return (perBrand[p.brandId] ?? 0) >= RANK_WEIGHTS.maxPerBrand || (!s.category && (perCat[p.category] ?? 0) >= RANK_WEIGHTS.maxPerCategory); });
+    check(b, "backfill only after every capped pick, and only over a cap", true, firstFill > lastCapped && genuine, `${tag} ${list()}`);
+  }
+  if (o.result && o.ranked.length) { // a reply without cards is judged by the no-match checks instead
+    const want = Math.min(resultLimit(w.ops, !!(s.age && s.category)), o.result.total, 20);
+    check(b, "no room left empty while an eligible product is held back", true, o.ranked.length === want, `${tag} shown ${o.ranked.length}, expected ${want} (total ${o.result.total})`);
   }
   const limit = resultLimit(w.ops, !!(s.age && s.category));
   check(b, "result count within the limit", true, o.ranked.length <= limit, `${tag} ${o.ranked.length} > ${limit}`);
@@ -223,8 +239,9 @@ function boundaryOnly(w: Data, c: RankCase, o: Outcome, b: Board, tag: string): 
 
 // ---------- diversity-cap cost (REPORTED only; finding F5) ----------
 // Re-runs each query on the same data with the brand cap off, the category cap off, and both off, and compares
-// with the real result. Nothing here fails the run, and the caps themselves are not changed.
-interface CapRow { id: string; limit: number; eligible: number; shown: number; uncapped: number; byBrand: number; byCat: number; topBrand: string }
+// with the real result. Nothing here fails the run, and the caps themselves are not changed. Since D33 the real
+// result backfills, so "short" should be 0; byBrand/byCat still count what the caps reorder or push to the tail.
+interface CapRow { id: string; limit: number; eligible: number; shown: number; uncapped: number; byBrand: number; byCat: number; topBrand: string; filled: number }
 let capRows: CapRow[] = [];
 function capCost(w: Data, c: RankCase, s: Slots, offset: number) {
   const ids = (x: SearchResult) => x.ranked.map((r) => r.id);
@@ -237,7 +254,7 @@ function capCost(w: Data, c: RankCase, s: Slots, offset: number) {
   const per: Record<string, number> = {};
   for (const p of w.products) if (!hiddenWhy(w, p, offset) && !filterWhy(p, s)) per[p.brandId] = (per[p.brandId] ?? 0) + 1;
   const top = Object.entries(per).sort((a, b) => b[1] - a[1])[0];
-  capRows.push({ id: c.id, limit: real.limit, eligible: real.total, shown: real.ranked.length, uncapped: none.ranked.length, byBrand: removed(noBrand), byCat: removed(noCat), topBrand: top ? `${top[0]} ${top[1]}/${real.total}` : "-" });
+  capRows.push({ id: c.id, limit: real.limit, eligible: real.total, shown: real.ranked.length, uncapped: none.ranked.length, byBrand: removed(noBrand), byCat: removed(noCat), topBrand: top ? `${top[0]} ${top[1]}/${real.total}` : "-", filled: real.ranked.filter((r) => r.backfill).length });
 }
 
 // ---------- drop-out schedule ----------
@@ -288,11 +305,13 @@ for (const offset of OFFSETS) {
     const short = capRows.filter((r) => r.uncapped > r.shown).sort((a, b) => b.uncapped - b.shown - (a.uncapped - a.shown) || a.id.localeCompare(b.id));
     const sum = (k: "byBrand" | "byCat") => capRows.reduce((n, r) => n + r[k], 0);
     console.log(`  Diversity caps [reported]: brand cap removed ${sum("byBrand")} products across ${capRows.filter((r) => r.byBrand).length} queries; category cap removed ${sum("byCat")} across ${capRows.filter((r) => r.byCat).length}; ${short.length}/${capRows.length} queries end short of their limit because of the caps (${short.reduce((n, r) => n + r.uncapped - r.shown, 0)} results in all).`);
+    const fills = capRows.filter((r) => r.filled);
+    console.log(`    Backfill (D33) added ${fills.reduce((n, r) => n + r.filled, 0)} cards across ${fills.length} queries: ${fills.map((r) => `${r.id} +${r.filled}`).join(", ") || "none"}.`);
     for (const r of short.slice(0, 5)) console.log(`    ${r.id.padEnd(26)} shown ${r.shown}/${r.limit} (${r.uncapped} without caps; ${r.eligible} eligible); brand cap −${r.byBrand}, category cap −${r.byCat}; top brand ${r.topBrand}`);
     const swapped = capRows.filter((r) => (r.byBrand || r.byCat) && r.uncapped <= r.shown).map((r) => r.id);
     if (swapped.length) console.log(`    Caps changed which products show, but the list stayed full: ${swapped.join(", ")}`);
     const alder = capRows.find((r) => r.id === "brand-building-4-wide");
-    if (alder) console.log(`    Example, 3-5 building (room for ${alder.limit}): shown ${alder.shown}, ${alder.uncapped} without caps, ${alder.eligible} eligible; top brand ${alder.topBrand}; brand cap −${alder.byBrand}.`);
+    if (alder) console.log(`    Example, 3-5 building (room for ${alder.limit}): shown ${alder.shown} (${alder.filled} by backfill), ${alder.uncapped} without caps, ${alder.eligible} eligible; top brand ${alder.topBrand}.`);
   }
   console.log(`  Top-5 impression share: ${(ex.topShare * 100).toFixed(1)}% of ${ex.total} cards (warn above ${warnAt}%: ${ex.warn ? "WOULD WARN" : "ok"}) [reported]`);
   if (offset === 0) {

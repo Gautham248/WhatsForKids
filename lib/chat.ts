@@ -4,6 +4,7 @@
 import { Band, BudgetCap, BUDGETS, CATEGORIES, Data, Gender, HistoryEntry, INTERESTS, Occasion, Recipient, Slots, bandLabel, budgetLabel, BANDS } from "./types";
 import { askFor, describeSlots, llmCost, llmParse, mergeModelBelowRules, mergeSlots, missingSlots, needsLlm, relatedSearch, rulesParse, validateModelSlots, Parse } from "./parser";
 import { certSearch, search, SearchResult } from "./rank";
+import { visibility } from "./gate";
 
 export type Act =
   | { t: "age"; band: Band }
@@ -146,9 +147,11 @@ const occasionGroup = (): PillGroup => ({ key: "occasion", label: "Occasion", mo
 const interestGroup = (ids: string[]): PillGroup => ({ key: "interests", label: "They like", mode: "many", max: 2, pills: ids.map((i) => ({ label: INTERESTS[i], act: { t: "interest", i } as Act })) });
 const categoryGroup = (ids: string[]): PillGroup => ({ key: "category", label: "Kind of thing", mode: "one", pills: ids.map((c) => ({ label: CATEGORIES[c], act: { t: "cat", cat: c } as Act })) });
 
-/** Interests that actually occur in the catalogue for what is already known (age, category), most common first. */
+/** Interests that actually occur in the live catalogue for what is already known (age, category), most common
+ * first. Only visible products count (D34), so a pill never offers something a parent can't be shown. */
 function relevantInterests(d: Data, s: Slots, from?: string[]): string[] {
-  const pool = from ? d.products.filter((p) => from.includes(p.id)) : d.products.filter((p) => !s.category || p.category === s.category);
+  const live = d.products.filter((p) => visibility(d, p).visible);
+  const pool = from ? live.filter((p) => from.includes(p.id)) : live.filter((p) => !s.category || p.category === s.category);
   const n: Record<string, number> = {};
   pool.forEach((p) => p.interests.forEach((i) => (n[i] = (n[i] ?? 0) + 1)));
   return Object.keys(n).filter((i) => INTERESTS[i] && !(s.interests ?? []).includes(i)).sort((a, b) => n[b] - n[a]);
@@ -171,7 +174,7 @@ function followUpGroups(d: Data, s: Slots, resultIds?: string[]): PillGroup[] {
   // Shown alongside "Who it's for" so a gift and its occasion can be picked in the same round.
   if (s.recipient !== "own" && !s.occasion) g.push(occasionGroup());
   if (!s.gender) g.push(genderGroup());
-  if (!s.personalisable && d.products.some((p) => p.personalisation && p.status === "published"))
+  if (!s.personalisable && d.products.some((p) => p.personalisation && visibility(d, p).visible))
     g.push({ key: "extras", label: "Extras", mode: "many", pills: [{ label: "Can be personalised", act: { t: "personal" } }] });
   return g;
 }

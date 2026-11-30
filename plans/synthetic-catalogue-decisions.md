@@ -362,13 +362,13 @@ Owner sign-off on 2026-11-28: "Commit this phase and move to the next phase."
   although `AGENTS.md` points at both. The checks were run by hand this session.
 - **F4 (fixed, see D30). "who is 3" loses the age.** The rules parser reads "gift for my nephew who is 3" with no age (only
   recipient and gender). "my 3 year old nephew" works. Parser work was out of scope here.
-- **F5 (measured, see D32; decision open). The brand cap shrinks big result lists.** For "3-5 building" with room for 12, only 5 results come back
+- **F5 (fixed by backfill, see D32 and D33). The brand cap shrinks big result lists.** For "3-5 building" with room for 12, only 5 results come back
   (4 at +26). Seven of the cell's products are Alder's, and the cap of 2 removes the rest. With real
   products, a dense cell dominated by a few brands will look thin to parents.
-- **F7. Hinglish possessives read as the parent's own child.** "bhai ka beta" or "didi ki beti" gives recipient
+- **F7 (fixed, see D35). Hinglish possessives read as the parent's own child.** "bhai ka beta" or "didi ki beti" gives recipient
   `own`, because `beta`/`beti` are own-child words. Found while fixing F4. Not fixed: the D30 relatives rule
   covers the English forms only.
-- **F6. Chat pills draw on products parents can't see.** Before any results, the interest pills count every
+- **F6 (fixed, see D34). Chat pills draw on products parents can't see.** Before any results, the interest pills count every
   product, including drafts and hidden ones (`relevantInterests` in `lib/chat.ts`). The "Can be personalised"
   pill appears when any product is `published`, even if that product is hidden. So a pill can lead to a
   result list that doesn't contain what it offered. Found while fixing F1. Logged, not fixed, by the owner's choice.
@@ -498,5 +498,37 @@ Owner sign-off on 2026-11-28: "Commit this phase and move to the next phase."
   - It would also change the hard check "diversity caps" (which assumes the cap always holds), so it needs its
     own decision.
   - The numbers come from dummy data, and real catalogues may have more brand-dominated cells. **Not changed:
-    the owner decides.**
+    the owner decides.** The owner chose option 2 on 2026-11-30; see D33.
 
+### D33. Backfill when the diversity caps leave a list short (F5, option 2 of D32)
+- **Decided by:** the owner, 2026-11-30.
+- **What:**
+  - `search()` in `lib/rank.ts` picks with the caps exactly as before. Products over a cap are held back in score
+    order. If the list is still short of the limit, a second pass fills the rest from them, marked `backfill: true`.
+  - `RANK_WEIGHTS`, `maxPerBrand` and `maxPerCategory` are unchanged. The cap counters are not touched by
+    backfill, so the sponsored slot still respects the caps. If a sponsored product is inserted, the last card
+    (a backfill one when present) is pushed out, as before.
+  - The hard check "max 2 per brand" (and per category) now reads "before backfill". Two new hard checks:
+    "backfill only after every capped pick, and only over a cap" and "no room left empty while an eligible
+    product is held back" (shown = min(limit, eligible, 20)).
+- **Result:** `brand-building-4-wide` goes from 5/12 to 11/12 (all 11 eligible; 6 by backfill), and from 4 to 9
+  at +26. The other 41 queries are unchanged; the report shows 0/42 queries short. ALL HARD CHECKS PASS.
+- **Checked:** with the backfill loop disabled, "no room left empty" fails at every offset.
+- **Not done:** no "more from this brand" label on backfilled cards.
+
+### D34. Chat pills count only visible products (F6)
+- **What:** `relevantInterests` in `lib/chat.ts` builds its pool from products that pass `visibility()`, and the
+  "Can be personalised" pill appears only if a visible product can be personalised (before: any published one).
+- **Tests:** smoke F6 hides every product with the first offered interest (and every personalisable product) by
+  removing the photo, and checks that both pills disappear and every interest pill is carried by a visible product.
+  With the old code, three of the four F6 checks fail.
+
+### D35. Hinglish "<relative> ka/ki/ke <child>" is a gift (F7)
+- **What:** `HINGLISH_RELATIVE_CHILD_RE` in `lib/parser.ts`, checked right after the English relatives rule (D30).
+  Relatives and child words are two new lists in `lib/lexicon.ts` (`HINGLISH_RELATIVES`: bhai, didi, behen, dost,
+  chacha, mama, mausi, bua, padosi and similar; `HINGLISH_CHILDREN`: beta, beti, bachcha, ladka, ladki and
+  similar). These are parser words, not new vocabulary values. Gender still comes from the child word.
+- **Golden:** 6 new hand-labelled Hinglish cases, including "mera beta 4 saal ka hai" staying `own`. 240/241,
+  slot accuracy 99.8%, model share 13.7%. `FLOOR` raised to 240. With the rule removed, 5 of the 6 fail.
+- **Not done:** "beta ka birthday" is read as a gift because "birthday" is a gift word; that is older than this
+  change and was left alone.

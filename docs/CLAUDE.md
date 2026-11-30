@@ -28,7 +28,7 @@ deliberately plain TypeScript with no browser dependencies so it can be lifted i
     npm install
     npm run dev          # http://localhost:3000
     npm run test:logic   # scripts/smoke.ts: parser, ranking, gate, scraper (no browser needed)
-    npm run test:golden  # scripts/golden.ts: parser accuracy on 235 labelled messages (--strict for targets)
+    npm run test:golden  # scripts/golden.ts: parser accuracy on 241 labelled messages (--strict for targets)
     npm run test:ranking # scripts/ranking-eval.ts: ranking properties on the synthetic catalogue (--compare for weights)
     npm run build        # must stay green
 

@@ -9,7 +9,7 @@ import type { Band, Slots } from "../lib/types";
 import { CASES, type Bucket, type Expect, type GoldenCase } from "./golden-cases";
 
 // Regression floors: the numbers the parser must not drop below. Raise them as each phase lands.
-const FLOOR = { slotAccuracy: 0.998, casesPassed: 234 }; // after gap fixes (D30), 2026-11-30: 234/235 (before: 0.993/209 of 214; A: 0.855/103, B: 0.959/174)
+const FLOOR = { slotAccuracy: 0.998, casesPassed: 240 }; // after gap fixes (D30, D35), 2026-11-30: 240/241 (before: 0.993/209 of 214; A: 0.855/103, B: 0.959/174)
 // The plan's targets (step 6), enforced with --strict.
 const TARGET = {
   slotAccuracy: 0.9,

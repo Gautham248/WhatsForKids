@@ -190,6 +190,13 @@ export const CASES: GoldenCase[] = [
   c("hinglish", "mere bete ke liye 2 hazaar tak ka toy", { budget: 2000, gender: "boy", intent: "search" }),
   c("hinglish", "bhatija ke liye birthday gift, 8 saal", { age: "6-8", recipient: "gift", occasion: "birthday", gender: "boy" }),
   c("hinglish", "bhanji 4 saal ki hai, tohfa chahiye", { age: "3-5", recipient: "gift", gender: "girl" }),
+  // gap fixes (D35): "<relative> ka/ki/ke <child>" is someone else's child, so a gift; "mera beta" stays own
+  c("hinglish", "bhai ka beta 5 saal ka hai", { age: "3-5", recipient: "gift", gender: "boy" }),
+  c("hinglish", "didi ki beti ke liye kuch, 1000 tak", { budget: 1000, recipient: "gift", gender: "girl" }),
+  c("hinglish", "behen ki beti 3 saal ki hai", { age: "3-5", recipient: "gift", gender: "girl" }),
+  c("hinglish", "chacha ka ladka 7 saal ka, khilona chahiye", { age: "6-8", recipient: "gift", gender: "boy" }),
+  c("hinglish", "mere dost ke bete ke liye kuch", { recipient: "gift", gender: "boy" }),
+  c("hinglish", "mera beta 4 saal ka hai", { age: "3-5", recipient: "own", gender: "boy" }),
   c("hinglish", "do hazaar ke andar 6 saal ke bacche ke liye", { age: "6-8", budget: 2000 }),
   c("hinglish", "dedh hazaar budget, 3 saal ka ladka", { age: "3-5", budget: 1000, gender: "boy" }),
   c("hinglish", "dhai hazaar tak, 10 saal ki ladki", { age: "9-12", budget: 2000, gender: "girl" }),

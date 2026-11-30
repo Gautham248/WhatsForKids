@@ -34,6 +34,11 @@ Files: `lib/rank.ts` (search), `lib/gate.ts` (rules), `lib/admin.ts` (stage move
    - "already shown" demotion: -30 (`alreadyShown`) for ids in `chat.shown`
    - diversity: max 2 per brand (`maxPerBrand`); max 2 per category (`maxPerCategory`) only when the parent did not ask for a category
      (otherwise a specific request could never fill 3 slots)
+   - **backfill** (D33, 2026-11-30): if the capped list is still short of the limit, the rest is filled from the
+     products the caps held back, in score order, after every capped pick. The top of the list stays varied, and
+     no eligible product is held back while there is room. Example: "3-5 building" with room for 12 showed 5 of
+     11 eligible (one brand owns 7); it now shows all 11. `npm run test:ranking` checks that the caps hold before
+     backfill, that backfill comes last and only over a cap, and that no room is left empty
    - limit: `ops.limitSpecific` (default 3) if age and category are both set, otherwise `ops.limitVague`
      (default 6). Both set in Admin > Ops, clamped 1–12; older saved data falls back to the defaults
    - **sponsored slot**: at most one product with a current `sponsored.until`, inserted at position 2,

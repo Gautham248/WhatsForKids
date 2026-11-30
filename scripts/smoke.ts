@@ -596,5 +596,24 @@ console.log("search age 6-8:", search(d, { age: "6-8" }).ranked.map((r) => d.pro
   ok(!disagree.length, "F1e: publishGate and visibility agree on brand/authorisation/photo for every published product " + disagree.slice(0, 3).join(" | "));
 }
 
+// F6 (D34): chat pills come only from products a parent can see.
+{
+  const pills = (d: ReturnType<typeof makeSeed>) => {
+    const last = runTurn(d, initialChat(), { kind: "text", text: "something for my kid" }).chat.msgs.at(-1)!;
+    const g = Object.fromEntries((last.groups ?? []).map((x) => [x.key, x.pills.map((p) => p.label)]));
+    return { interests: (last.groups ?? []).find((x) => x.key === "interests")?.pills.map((p) => (p.act as { i?: string }).i!) ?? [], extras: g.extras ?? [] };
+  };
+  const d = makeSeed(new Date(), { synthetic: false });
+  const before = pills(d);
+  ok(before.interests.length > 0 && before.extras.includes("Can be personalised"), "F6: no-age reply offers interest and personalise pills " + JSON.stringify(before));
+  const hiddenInt = before.interests[0];
+  for (const p of d.products) if (p.interests.includes(hiddenInt) || p.personalisation) p.photo = "";
+  const after = pills(d);
+  ok(!after.interests.includes(hiddenInt), `F6: interest pill "${hiddenInt}" gone once every product with it is hidden ` + JSON.stringify(after.interests));
+  ok(!after.extras.includes("Can be personalised"), "F6: personalise pill gone once every personalisable product is hidden");
+  const live = new Set(d.products.filter((p) => visibility(d, p).visible).flatMap((p) => p.interests));
+  ok(after.interests.every((i) => live.has(i)), "F6: every interest pill is carried by a visible product");
+}
+
 console.log(fails ? `${fails} FAILED` : "ALL OK");
 process.exit(fails ? 1 : 0);

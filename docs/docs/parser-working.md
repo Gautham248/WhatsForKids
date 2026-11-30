@@ -95,12 +95,12 @@ The spending caps and the kill switch work in both modes: when today's AI budget
 
 ## How well it works today
 
-We keep a test set of 235 real-looking messages (clean ones, typos, Hinglish, "not" phrases, two children, corrections, trick messages, long rambling ones) and check what the rulebook fills in for each.
+We keep a test set of 241 real-looking messages (clean ones, typos, Hinglish, "not" phrases, two children, corrections, trick messages, long rambling ones) and check what the rulebook fills in for each.
 
 | | Before this work | Now |
 | --- | --- | --- |
 | Boxes filled correctly | 85.5% | **99.8%** |
-| Messages fully right | 103 of 214 | **234 of 235** |
+| Messages fully right | 103 of 214 | **240 of 241** |
 | Messages that need the AI helper | 35.5% | **14.0%** |
 
 Some examples, rulebook only:

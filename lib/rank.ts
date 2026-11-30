@@ -14,6 +14,7 @@ export interface Ranked extends Scored {
   reason?: ReasonLine;
   reasonWhy: string;
   sponsored?: boolean;
+  backfill?: boolean; // over a diversity cap, added only because the capped list was short of the limit
 }
 export interface Relax {
   label: string;
@@ -143,15 +144,29 @@ export function search(d: Data, slots: Slots, shown: string[] = [], weights: Ran
   const perBrand: Record<string, number> = {};
   const perCat: Record<string, number> = {};
   const picked: Ranked[] = [];
+  const held: Scored[] = []; // eligible but over a cap, in score order
   for (const r of adjusted) {
+    if (picked.length >= limit) break;
     const p = d.products.find((x) => x.id === r.id)!;
     // Max per brand and per category. The category cap is skipped when the parent asked for one category.
-    if ((perBrand[p.brandId] ?? 0) >= weights.maxPerBrand || (!slots.category && (perCat[p.category] ?? 0) >= weights.maxPerCategory)) continue;
+    if ((perBrand[p.brandId] ?? 0) >= weights.maxPerBrand || (!slots.category && (perCat[p.category] ?? 0) >= weights.maxPerCategory)) {
+      held.push(r);
+      continue;
+    }
     perBrand[p.brandId] = (perBrand[p.brandId] ?? 0) + 1;
     perCat[p.category] = (perCat[p.category] ?? 0) + 1;
     const { line, why } = pickReason(d, p, slots);
     picked.push({ ...r, reason: line, reasonWhy: why });
+  }
+  // Backfill (D33): if the capped list is still short of the limit, fill the rest from the products the caps held
+  // back, in score order, after every capped pick. The top of the list stays varied, and no eligible product is
+  // held back while there is room for it. The counters are not touched, so the sponsored slot below still
+  // respects the caps.
+  for (const r of held) {
     if (picked.length >= limit) break;
+    const p = d.products.find((x) => x.id === r.id)!;
+    const { line, why } = pickReason(d, p, slots);
+    picked.push({ ...r, reason: line, reasonWhy: why, backfill: true });
   }
   // Sponsored slot: at most one, at position 2, and only from products that already passed every filter
   // above (published, visible, current evidence, age, budget, category). Payment buys position, never entry,
