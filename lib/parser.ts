@@ -178,6 +178,15 @@ const SCHOOL_OFFSET = 5;
 type AgeHit = { years: number; hit: string };
 const NUM_START = "(?<![\\d.,])";
 
+// Bare age after "is" / "'s" (F4): "nephew who is 3", "she is 4", "son is 10", "he's 6". Read only straight after a
+// child word (plus "who/that is", or a glued "'s"), and never when a currency, thousand, month, day, time,
+// size or count word follows: "my budget is 3000", "it is 2 days away", "size 5 shoes" stay ages-free.
+// Lowest priority in explicitAges, so two children ("son is 10 and daughter is 4") give a conflict, not a guess.
+const CHILD_WORDS = ["he", "she", "son", "daughter", "kid", "child", "boy", "girl", "niece", "nephew", "cousin", "grandson", "granddaughter", "baby", "toddler", "beta", "bete", "beti", "ladka", "ladke", "ladki", "baccha", "bachcha", "bacche", "bachche", "bachchi", "bacchi", "bhatija", "bhatiji", "bhanja", "bhanji"];
+const CHILD_GLUED = ["he", "she", "son", "daughter", "niece", "nephew", "cousin", "grandson", "granddaughter", "baby", "toddler"];
+const NOT_AGE_AFTER = "(?:k|rs|rupees?|inr|bucks|hundred|thousand|hazaa?r|hajar|sau|months?|mos?|mahine|mahina|days?|weeks?|pm|am|oclock|o clock|pieces?|pcs|%|cm|mm|kg|ft|feet|foot|inch(?:es)?|kids|children|people)";
+const BARE_AGE_RE = new RegExp(`\\b(?:(?:${alt(CHILD_WORDS)})\\s+(?:(?:who|that)\\s+)?(?:is|was)|(?:${alt(CHILD_GLUED)})s|whos)\\s+(?:(?:now|just|already|only|about|almost|nearly|around)\\s+)?(?<![\\d.,])(\\d{1,2})(?!\\d|[.,]\\d)(?!\\s*${NOT_AGE_AFTER}\\b)`, "g");
+
 /** Every explicit age in the message ("my 4 and 9 year olds" → 4 and 9). A range counts once, at its midpoint. */
 function explicitAges(t: string): AgeHit[] {
   const found: AgeHit[] = [];
@@ -193,6 +202,7 @@ function explicitAges(t: string): AgeHit[] {
   take(new RegExp(`${NUM_START}(\\d{1,2}(?:\\.\\d)?)\\s*[- ]?\\s*${YEARS_UNIT}\\b(?:\\s*-?\\s*olds?)?`, "g"), (m) => [+m[1]]);
   take(new RegExp(`${NUM_START}(\\d{1,2})\\s*-?\\s*(?:months?|mos?)\\b(?:\\s*-?\\s*old)?`, "g"), (m) => [+m[1] / 12]);
   take(/\b(?:aged?|age of)\s*(\d{1,2})\b/g, (m) => [+m[1]]);
+  take(BARE_AGE_RE, (m) => [+m[1]]);
   return found;
 }
 
@@ -248,6 +258,8 @@ function budgetFrom(t: string): { cap?: BudgetCap; clear?: boolean; hit?: string
 
 const GIFT_RE = new RegExp(`\\b(${alt([...GIFT_WORDS, ...GIFT_PEOPLE], true)})\\b`);
 const OWN_RE = new RegExp(`\\bmy (?:[\\d.]+\\s*-?\\s*(?:${YEARS_UNIT}|months?|mos?)?\\s*-?\\s*(?:old\\s+)?)?(${alt(OWN_PEOPLE)})s?\\b|\\b(${alt(OWN_HINGLISH)})\\b`);
+/** "my sister's son", "friend's kid": someone else's child, so a gift. The apostrophe is gone after norm(). */
+const RELATIVE_CHILD_RE = new RegExp(`\\b(?:${alt(["sister", "brother", "friend", "cousin", "neighbour", "neighbor", "colleague", "aunt", "aunty", "auntie", "uncle"])})s\\s+(?:${alt(OWN_PEOPLE)})s?\\b`);
 const BOY_RE = new RegExp(`\\b(${alt(BOY_WORDS)})\\b`);
 const GIRL_RE = new RegExp(`\\b(${alt(GIRL_WORDS)})\\b`);
 const BIRTHDAY_RE = new RegExp(`\\b(${alt(BIRTHDAY_WORDS)})\\b`);
@@ -446,7 +458,7 @@ export function rulesParse(text: string): Parse {
   }
 
   let recipient: Recipient | undefined;
-  const gift = tm.match(GIFT_RE)?.[0];
+  const gift = tm.match(RELATIVE_CHILD_RE)?.[0] ?? tm.match(GIFT_RE)?.[0];
   const own = gift ? undefined : tm.match(OWN_RE)?.[0];
   if (gift) recipient = "gift";
   else if (own) recipient = "own";

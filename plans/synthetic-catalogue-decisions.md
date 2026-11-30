@@ -360,11 +360,14 @@ Owner sign-off on 2026-11-28: "Commit this phase and move to the next phase."
   days; the Ops page note says +7. It is checked 24 days ago, so it goes stale at +7.
 - **F3. `config/CLARIFY-CONFIRM-DETAIL.md` and `scripts/session-start.sh` are missing** from dev-agent-skills,
   although `AGENTS.md` points at both. The checks were run by hand this session.
-- **F4. "who is 3" loses the age.** The rules parser reads "gift for my nephew who is 3" with no age (only
+- **F4 (fixed, see D30). "who is 3" loses the age.** The rules parser reads "gift for my nephew who is 3" with no age (only
   recipient and gender). "my 3 year old nephew" works. Parser work was out of scope here.
 - **F5. The brand cap shrinks big result lists.** For "3-5 building" with room for 12, only 5 results come back
   (4 at +26). Seven of the cell's products are Alder's, and the cap of 2 removes the rest. With real
   products, a dense cell dominated by a few brands will look thin to parents.
+- **F7. Hinglish possessives read as the parent's own child.** "bhai ka beta" or "didi ki beti" gives recipient
+  `own`, because `beta`/`beti` are own-child words. Found while fixing F4. Not fixed: the D30 relatives rule
+  covers the English forms only.
 - **F6. Chat pills draw on products parents can't see.** Before any results, the interest pills count every
   product, including drafts and hidden ones (`relevantInterests` in `lib/chat.ts`). The "Can be personalised"
   pill appears when any product is `published`, even if that product is hidden. So a pill can lead to a
@@ -410,4 +413,37 @@ Owner sign-off on 2026-11-28: "Commit this phase and move to the next phase."
   - `02-database.md` lists both conditions.
   - "Brand on file" needs no SQL check, because `brand_id` is `NOT NULL` with a foreign key.
 - **Why:** the production backend is built from this file, and it had the same gap as the demo. Owner approved.
+
+### D30. Parser: bare ages, relatives' children, -ing interest words (F4 and the four long-message failures)
+- **What:**
+  - **Bare age** (`BARE_AGE_RE` in `lib/parser.ts`): a 1-2 digit number counts as an age only straight after a
+    child word and "is"/"was" (optionally "who/that is"), after "who's", or after a glued "'s" (he's, she's,
+    son's, nephew's...).
+    - Child words are the ones in the brief plus the Hinglish child words already in the lexicon.
+    - It doesn't count when the number is followed by currency, k/hundred/thousand/hazaar, months/mahine,
+      days/weeks, am/pm/o'clock, pieces, a unit of size, or kids/children/people.
+    - It is the lowest-priority pattern in `explicitAges`.
+  - **Relatives** (`RELATIVE_CHILD_RE`): "<sister|brother|friend|cousin|neighbour|colleague|aunt|uncle>'s
+    <son|daughter|kid|child|boy|girl|baby|toddler>" sets recipient = gift.
+  - **Interest words added** (`lib/lexicon.ts`, existing vocabulary): `painting`, `drawing`, `colouring` → art;
+    `building`, `block` → building; `roleplay` → pretend.
+  - **Example message:** "something for a kid who is 4" was the standing "the rules can't read this" example
+    in smoke tests, the Ops page note and How it works. It is now "something for a kid in their fourth year".
+- **Why:**
+  - Requiring a child word right before "is" keeps "my budget is 3000", "it is 2 days away" and "size 5 shoes"
+    from becoming ages.
+  - Putting the rule inside `explicitAges` means "son is 10 and daughter is 4" asks which child, the same as
+    "my 4 and 9 year olds".
+  - Gender already came out right for relatives: "sisters"/"brothers" (apostrophe stripped) don't match the
+    gender words, so only the child word counts.
+  - Interest candidates were each tried against the hand labels. These were dropped because each broke a
+    label: `construction` ("constuction set" is labelled no interest), `instrument`/`musical` ("instrument for
+    a 4 year old"), `reading` ("into music and reading" is labelled music only). `dress up` and `storybook`
+    were left out, with no case either way.
+- **Effect:**
+  - Same 214 cases: 209 → 213 passed. Model share 15.4%, unchanged.
+  - With 21 new hand-labelled cases: 234/235, slot accuracy 99.8%, model share 14.0%. No bucket went down.
+  - `FLOOR` is raised to 0.998 / 234.
+  - The pirate injection case stays with the model.
+- **Not done:** Hinglish possessives (finding F7).
 

@@ -20,13 +20,13 @@ export const INT_WORDS: Record<string, string[]> = {
   dinosaurs: ["dino", "dinosaur", "t-rex", "trex"],
   animals: ["animal", "elephant", "dog", "cat", "farm", "zoo", "puppy"],
   music: ["music", "song", "sing", "drum", "piano"],
-  art: ["art", "paint", "draw", "craft", "clay", "colour"],
-  building: ["build", "blocks", "lego", "construct"],
+  art: ["art", "paint", "draw", "craft", "clay", "colour", "painting", "drawing", "colouring"],
+  building: ["build", "blocks", "lego", "construct", "building", "block"],
   vehicles: ["vehicle", "car", "truck", "train", "bus", "plane", "bike"],
   space: ["space", "rocket", "planet", "astronaut", "star", "moon"],
   nature: ["nature", "bug", "insect", "plant", "flower", "garden", "outdoor"],
   stories: ["story", "stories", "book", "mystery", "detective"],
-  pretend: ["pretend", "kitchen", "role play", "shop", "fairy"],
+  pretend: ["pretend", "kitchen", "role play", "roleplay", "shop", "fairy"],
 };
 
 /** Common alternative spellings, rewritten before matching. Typos are handled by the fuzzy matcher instead. */

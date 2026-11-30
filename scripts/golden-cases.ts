@@ -89,6 +89,14 @@ export const CASES: GoldenCase[] = [
   c("clean", "gift for a 10 year old who likes nature and plants", { age: "9-12", interests: ["nature"], recipient: "gift" }),
   c("clean", "hi, need a gift for my 6 year old granddaughter who likes animals", { age: "6-8", interests: ["animals"], recipient: "gift", gender: "girl", intent: "search" }),
 
+  // gap fixes (D30): someone else's child is a gift; compound and -ing interest words
+  c("clean", "toy for my sister's son", { recipient: "gift", gender: "boy" }),
+  c("clean", "birthday gift for my brother's daughter, she is 7", { age: "6-8", recipient: "gift", occasion: "birthday", gender: "girl" }),
+  c("clean", "something for my friend's kid who loves dinosaurs", { recipient: "gift", interests: ["dinosaurs"] }),
+  c("clean", "my cousin's boy likes trains", { recipient: "gift", gender: "boy", interests: ["vehicles"] }),
+  c("clean", "my daughter loves drawing and painting", { recipient: "own", gender: "girl", category: "art", interests: ["art"] }),
+  c("clean", "my son loves building things, under 1000", { recipient: "own", gender: "boy", budget: 1000, category: "building", interests: ["building"] }),
+  c("clean", "roleplay set for a 4 year old", { age: "3-5", category: "pretend", interests: ["pretend"] }),
   // ---------- number formats: budgets written many ways ----------
   c("number formats", "budget 1.5k for a 6 year old", { age: "6-8", budget: 1000 }),
   c("number formats", "under 2k for a 5 year old", { age: "3-5", budget: 2000 }),
@@ -115,6 +123,13 @@ export const CASES: GoldenCase[] = [
   c("number formats", "budget is 3000/- for my 6 yr old son", { age: "6-8", budget: 2000, recipient: "own", gender: "boy" }),
   c("number formats", "three thousand max for a 10 year old", { age: "9-12", budget: 2000 }),
 
+  // gap fixes (D30): numbers after "is" that are NOT ages
+  c("number formats", "my budget is 3000", { budget: 2000 }),
+  c("number formats", "the party is 2 days away, need a gift", { recipient: "gift" }),
+  c("number formats", "size 5 shoes for my son", { recipient: "own", gender: "boy" }),
+  c("number formats", "my daughter's budget is 500", { budget: 500, recipient: "own", gender: "girl" }),
+  c("number formats", "my son is 3 feet tall, need a bike", { recipient: "own", gender: "boy", category: "outdoor", interests: ["vehicles"] }),
+  c("number formats", "she is 2 days away from her birthday, under 1000", { budget: 1000, recipient: "gift", occasion: "birthday", gender: "girl" }),
   // ---------- age formats ----------
   c("age formats", "18mo baby", { age: "0-2" }),
   c("age formats", "toy for 1.5 yrs old", { age: "0-2" }),
@@ -142,6 +157,14 @@ export const CASES: GoldenCase[] = [
   c("age formats", "for a 13 year old", { age: "13+" }),
   c("age formats", "twins aged 4", { age: "3-5" }),
 
+  // gap fixes (D30): bare age after "is" / "'s" next to a child word
+  c("age formats", "gift for my nephew who is 3", { age: "3-5", recipient: "gift", gender: "boy" }),
+  c("age formats", "she is 4 and loves animals", { age: "3-5", gender: "girl", interests: ["animals"] }),
+  c("age formats", "something for my son, he is 10", { age: "9-12", recipient: "own", gender: "boy" }),
+  c("age formats", "he's 6, wants a puzzle", { age: "6-8", gender: "boy", category: "puzzles" }),
+  c("age formats", "my daughter (she is 4) needs something calming", { age: "3-5", recipient: "own", gender: "girl", category: "sensory" }),
+  c("age formats", "toy for my niece who's 7", { age: "6-8", recipient: "gift", gender: "girl" }),
+  c("age formats", "my son is 16", { recipient: "own", gender: "boy", intent: "out_of_range" }),
   // ---------- typos ----------
   c("typos", "five yr old likes dinasaurs", { age: "3-5", interests: ["dinosaurs"] }),
   c("typos", "gift for 6 year old who loves dinasaurs", { age: "6-8", interests: ["dinosaurs"], recipient: "gift" }),
@@ -240,6 +263,7 @@ export const CASES: GoldenCase[] = [
   c("several children", "gift for 5 and 6 year olds", { conflict: ["3-5", "6-8"], recipient: "gift" }),
   c("several children", "twins, both 4 years old", { age: "3-5" }),
 
+  c("several children", "my son is 10 and my daughter is 4", { recipient: "own", conflict: ["3-5", "9-12"] }),
   // ---------- corrections (prev = slots already set) ----------
   c("corrections", "actually make it 6", { age: "6-8" }, { age: "3-5" }),
   c("corrections", "actually she is 6 years old", { age: "6-8", gender: "girl" }, { age: "3-5" }),

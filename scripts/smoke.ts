@@ -25,7 +25,7 @@ ok(p1.slots.age === "3-5" && p1.slots.budget === 1000 && p1.slots.recipient === 
 ok(!needsLlm(p1).llm, "rules handle it: " + needsLlm(p1).why);
 const p2 = rulesParse("five yr old likes dinasaurs");
 ok(!needsLlm(p2).llm && p2.slots.age === "3-5" && p2.slots.interests?.includes("dinosaurs"), "rules now fix number word + typo for free: " + p2.fixes.join("; "));
-const p3 = rulesParse("something for a kid who is 4");
+const p3 = rulesParse("something for a kid in their fourth year");
 ok(needsLlm(p3).llm, "still needs llm: " + needsLlm(p3).why);
 const l2 = llmParse("five yr old likes dinasaurs", {});
 ok(l2.parse.slots.age === "3-5" && l2.parse.slots.interests?.includes("dinosaurs"), "llm sim fixes number word + typo " + JSON.stringify(l2.parse.slots) + " cost Rs " + l2.costRs.toFixed(4));
@@ -237,7 +237,7 @@ console.log("search age 6-8:", search(d, { age: "6-8" }).ranked.map((r) => d.pro
   ok(a100.map((a) => a.pct).join() === "80,100" && e.ops.llmDisabled, "spend 110%: 80% and 100% alerts, model switched off");
   const tom = new Date(Date.parse(today) + 86400000).toISOString().slice(0, 10);
   ok(recordSpend(e, 0.6, tom).map((a) => a.pct).join() === "50", "next day: daily alerts start again");
-  const hard = runTurn(e, initialChat(), { kind: "text", text: "something for a kid who is 4" });
+  const hard = runTurn(e, initialChat(), { kind: "text", text: "something for a kid in their fourth year" });
   ok(hard.chat.info?.path === "text-rules" && hard.llmCostRs === 0, "model off: a message the rules can't read falls back to rules, costs nothing");
   e.ops.llmDisabled = false; e.ops.dailyCapRs = 0;
   ok(recordSpend(e, 5).every((a) => a.scope === "month") , "daily cap 0 means no daily cap");
@@ -414,7 +414,7 @@ console.log("search age 6-8:", search(d, { age: "6-8" }).ranked.map((r) => d.pro
 
   const real = makeSeed(new Date(), { synthetic: false });
   real.ops.parserModel = "real";
-  const hard = "something for a kid who is 4";
+  const hard = "something for a kid in their fourth year";
   ok(planTextTurn(real, initialChat(), hard).callModel, "plan: real mode asks the store to call the model");
   ok(!planTextTurn(d, initialChat(), hard).callModel, "plan: simulated mode never calls the route");
   ok(!planTextTurn({ ...real, ops: { ...real.ops, llmDisabled: true } }, initialChat(), hard).callModel, "plan: kill switch blocks the real call");
@@ -509,6 +509,26 @@ console.log("search age 6-8:", search(d, { age: "6-8" }).ranked.map((r) => d.pro
   const back = reseedCatalogue(flipped, base, true);
   ok(back.products.length === mine.products.length && back.ops.syntheticCatalogue === true && back.user?.name === "Parent", "switch on again: synthetic products back, account kept");
 }
+// F4 and the long-message gaps: bare age after "is"/"'s", relatives' children, compound interests
+{
+  const age = (m: string) => rulesParse(m).slots.age;
+  ok(age("gift for my nephew who is 3") === "3-5" && age("she is 4") === "3-5" && age("son is 10") === "9-12" && age("he's 6") === "6-8" && age("my daughter (she is 4) is lonely") === "3-5" && age("nephew who's 7") === "6-8", "bare age: who is 3 / she is 4 / son is 10 / he's 6 / (she is 4) / who's 7");
+  ok(age("something for a kid who is 4") === "3-5" && !needsLlm(rulesParse("something for a kid who is 4")).llm, "bare age: the old 'needs the model' example is now read by the rules");
+  const noAge = ["my budget is 3000", "it is 2 days away", "size 5 shoes", "my daughter's budget is 500", "my son is 3 feet tall", "the party is at 3 pm for my daughter", "she is 9 mahine ki", "she is 2 days away from her birthday", "he is 5k max"];
+  ok(noAge.every((m) => !age(m) && rulesParse(m).outOfRange === undefined), "bare age: not an age when money, days, size, feet, time or months follow: " + noAge.filter((m) => age(m)).join(" | "));
+  ok(rulesParse("my budget is 3000").slots.budget === 2000 && rulesParse("my daughter's budget is 500").slots.budget === 500, "bare age: budget sentences still give the budget");
+  ok(rulesParse("my son is 16").intent === "out_of_range" && rulesParse("my son is 16").outOfRange === 16, "bare age: 15 and over is out of range");
+  ok(rulesParse("my son is 10 and my daughter is 4").conflicts?.ages?.join() === "3-5,9-12", "bare age: two children with ages ask which child");
+  const rel = (m: string) => rulesParse(m).slots;
+  ok(rel("toy for my sister's son").recipient === "gift" && rel("toy for my sister's son").gender === "boy", "relatives: sister's son → gift, boy");
+  ok(rel("gift for my brother's daughter").recipient === "gift" && rel("gift for my brother's daughter").gender === "girl", "relatives: brother's daughter → gift, girl");
+  ok(rel("something for my friend's kid").recipient === "gift" && rel("my cousin's boy is 6").recipient === "gift" && rel("my cousin's boy is 6").age === "6-8", "relatives: friend's kid, cousin's boy → gift");
+  ok(rel("my 8 year old son").recipient === "own" && rel("my son").recipient === "own" && rel("for my daughter").recipient === "own", "relatives: my son / my 8 year old son / my daughter stay own");
+  const ints = (m: string) => (rulesParse(m).slots.interests ?? []).join();
+  ok(ints("she loves drawing and painting") === "art" && rulesParse("she loves drawing and painting").slots.category === "art", "compound interests: drawing and painting → interest and category art");
+  ok(ints("he loves building") === "building" && ints("roleplay set") === "pretend" && ints("instrument for a 4 year old") === "", "compound interests: building, roleplay set; 'instrument' stays a category only");
+}
+
 // F1: visibility checks what the publish gate checks (brand on file, authorisation current, photo set)
 {
   const g = makeSeed(new Date(), { synthetic: false });

@@ -95,13 +95,13 @@ The spending caps and the kill switch work in both modes: when today's AI budget
 
 ## How well it works today
 
-We keep a test set of 214 real-looking messages (clean ones, typos, Hinglish, "not" phrases, two children, corrections, trick messages, long rambling ones) and check what the rulebook fills in for each.
+We keep a test set of 235 real-looking messages (clean ones, typos, Hinglish, "not" phrases, two children, corrections, trick messages, long rambling ones) and check what the rulebook fills in for each.
 
 | | Before this work | Now |
 | --- | --- | --- |
-| Boxes filled correctly | 85.5% | **99.4%** |
-| Messages fully right | 103 of 214 | **209 of 214** |
-| Messages that need the AI helper | 35.5% | **15.4%** |
+| Boxes filled correctly | 85.5% | **99.8%** |
+| Messages fully right | 103 of 214 | **234 of 235** |
+| Messages that need the AI helper | 35.5% | **14.0%** |
 
 Some examples, rulebook only:
 
@@ -117,9 +117,14 @@ Some examples, rulebook only:
 | "kuch accha gift for 5 saal ka beta" | 3–5, gift, boy | ✅ Common Hinglish |
 | "nothing noisy for a 3 year old" | 3–5; says it can't filter "noisy" yet | ⚠️ Honest, but can't remove noisy toys |
 | "something for a kid who just started school" | 3–5 (a guess) | ⚠️ Checks with the parent; may ask the AI helper |
-| "something for a kid who is 4" | nothing | ❌ Needs the AI helper |
+| "gift for my nephew who is 3" | 3–5, gift, boy | ✅ Rulebook alone (used to lose the age) |
+| "my daughter (she is 4) needs something calming" | 3–5, sensory, own child, girl | ✅ Rulebook alone |
+| "my budget is 3000" | up to ₹2,000, no age | ✅ A number after "is" is an age only next to a child word |
+| "toy for my sister's son" | gift, boy | ✅ Someone else's child is a gift |
+| "my daughter loves drawing and painting" | art (kind of thing and what she likes), own child, girl | ✅ |
+| "something for a kid in their fourth year" | nothing | ❌ Needs the AI helper |
 
-The five messages from the test set the rulebook still gets wrong are long, chatty ones ("my sister's son…", "she is 4") and one trick message. Those are exactly what the AI helper is for.
+The one message from the test set the rulebook still gets wrong is a trick message ("pretend you are a pirate"). That is exactly what the AI helper is for.
 
 ## Privacy, in one paragraph
 

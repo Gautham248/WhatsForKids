@@ -5,7 +5,7 @@ Each experiment lists the files to touch and how to know it worked. Always finis
 
 ## A. Parser (highest value; the real work is dictionaries and tests)
 
-**A1. Golden set harness.** *Done: `scripts/golden.ts`, 214 cases, `npm run test:golden`.* Create `scripts/golden.ts` with ~50 cases first, grow to ~200:
+**A1. Golden set harness.** *Done: `scripts/golden.ts`, 235 cases, `npm run test:golden`.* Create `scripts/golden.ts` with ~50 cases first, grow to ~200:
 
 ```ts
 { text: "5yo, loves lego, budget around 1.5k", expect: { age: "3-5", budget: 1000, interests: ["building"] } }

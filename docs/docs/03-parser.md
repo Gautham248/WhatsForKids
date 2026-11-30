@@ -57,7 +57,10 @@ Per turn (`runTurn` in `lib/chat.ts`):
      Negated words are masked so they are not matched as wanted, and reported in `excluded`.
      "no budget", "not sure" and similar (`NOT_NEGATED_AFTER_NO`) are not negations.
    - **Age:** every explicit age is collected ("N years/yrs/yo/saal", months, ranges count once at their
-     midpoint). Two or more different bands is a **conflict**: no age is set. Otherwise implied ages:
+     midpoint). Two or more different bands is a **conflict**: no age is set. Otherwise implied ages: A bare number counts as an age only straight after a child word
+     and "is"/"was" ("nephew who is 3", "son is 10", "she is 4"), after "who's", or after a glued "'s" ("he's 6",
+     "son's 8"). Never when money, k/thousand, months/mahine, days/weeks, am/pm, pieces, sizes or counts follow, so
+     "my budget is 3000", "it is 2 days away" and "size 5 shoes" give no age. Two such ages are a conflict too.
      "turning N", "Nth birthday", class/grade/std N (age N + 5), life-stage words (baby, toddler,
      preschool, LKG/UKG, tween, teen; **low** confidence). Over 14 gives `out_of_range`.
    - **Budget** (`budgetFrom`): "under/below/upto/within/max/around/budget of N", currency forms
@@ -155,7 +158,7 @@ Rule: ask for everything missing in one turn; never refuse to show results once 
 
 - `npm run test:logic` (`scripts/smoke.ts`): specific cases, including model validation, the merge rule,
   failure fallback, injection and the gender rule. Model answers are passed in, so no network is needed.
-- `npm run test:golden` (`scripts/golden.ts` over `scripts/golden-cases.ts`): 214 labelled messages in 12
+- `npm run test:golden` (`scripts/golden.ts` over `scripts/golden-cases.ts`): 235 labelled messages in 12
   buckets (clean, number formats, age formats, typos, Hinglish, vague, negation, several children,
   corrections, advice/cert/off-topic, injection, long). Rules only. It prints per-slot accuracy, per-bucket
   pass rates and the "would call model" rate, and fails below a regression floor; `--strict` also enforces
@@ -168,9 +171,13 @@ Rule: ask for everything missing in one turn; never refuse to show results once 
 | Stronger normaliser and lexicon | 95.9% | 174 / 214 | 11.7% |
 | Negation, conflicts, corrections | 99.4% | 209 / 214 | 11.2% |
 | New model triggers | 99.4% | 209 / 214 | 15.4% |
+| Gap fixes (bare age, relatives, -ing interests), same 214 | 99.8% | 213 / 214 | 15.4% |
+| Gap fixes, with 21 new cases | 99.8% | 234 / 235 | 14.0% |
 
-The 5 remaining failures are left to the model: one injection ("pretend you are a pirate") and four long
-messages ("my sister's son", "she is 4", "son is 10", "drawing and painting"). Every real failure should
+The one remaining failure is left to the model: the injection "pretend you are a pirate". The gap fixes also
+added: "my sister's / brother's / friend's / cousin's <child>" is a gift (someone else's child), and
+"painting", "drawing", "colouring", "building", "block" and "roleplay" set the matching interest as well as the
+category. "construction", "instrument" and "reading" stay category words only: the hand labels say so. Every real failure should
 become a case. Because raw chat is not stored, log only counters (model fallback, zero-slot parse, rephrase).
 
 ## Not built yet
