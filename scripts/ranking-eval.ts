@@ -9,7 +9,8 @@
 //     stale/expiring products drop out exactly on schedule.
 //   REPORTED (provisional, never enforced): expected counts, reason-tag priority, top result has the highest
 //     interest overlap, order changes on a repeated query, sponsored present, top-5 impression share,
-//     zero-result share.
+//     zero-result share, and what the diversity caps cost (products removed by the brand or category cap,
+//     and the queries left furthest short of their limit because of them; finding F5).
 // The synthetic catalogue is dummy data, so the reported measures say little about real products.
 
 import { makeSeed } from "../lib/seed";
@@ -122,6 +123,7 @@ function run(d: Data, c: RankCase): Outcome {
 function evaluate(d: Data, offset: number, c: RankCase, b: Board, impressions: Record<string, number>): Outcome {
   const w = c.expect.boundary ? dataAt(offset, roomy) : c.expect.wideLimit ? dataAt(offset, wide) : d;
   const o = run(w, c);
+  if (!c.expect.boundary && (o.result || o.ranked.length)) capCost(w, c, o.slots, offset);
   for (const id of o.shownIds) impressions[id] = (impressions[id] ?? 0) + 1;
   const s = o.slots;
   const tag = `[${c.id}]`;
@@ -219,6 +221,25 @@ function boundaryOnly(w: Data, c: RankCase, o: Outcome, b: Board, tag: string): 
   return o;
 }
 
+// ---------- diversity-cap cost (REPORTED only; finding F5) ----------
+// Re-runs each query on the same data with the brand cap off, the category cap off, and both off, and compares
+// with the real result. Nothing here fails the run, and the caps themselves are not changed.
+interface CapRow { id: string; limit: number; eligible: number; shown: number; uncapped: number; byBrand: number; byCat: number; topBrand: string }
+let capRows: CapRow[] = [];
+function capCost(w: Data, c: RankCase, s: Slots, offset: number) {
+  const ids = (x: SearchResult) => x.ranked.map((r) => r.id);
+  const real = search(w, s, [], RANK_WEIGHTS);
+  const noBrand = search(w, s, [], { ...RANK_WEIGHTS, maxPerBrand: 99 });
+  const noCat = search(w, s, [], { ...RANK_WEIGHTS, maxPerCategory: 99 });
+  const none = search(w, s, [], { ...RANK_WEIGHTS, maxPerBrand: 99, maxPerCategory: 99 });
+  const removed = (x: SearchResult) => ids(x).filter((id) => !ids(real).includes(id)).length;
+  // Which brand owns most of the eligible products (oracle filters, not search's own code).
+  const per: Record<string, number> = {};
+  for (const p of w.products) if (!hiddenWhy(w, p, offset) && !filterWhy(p, s)) per[p.brandId] = (per[p.brandId] ?? 0) + 1;
+  const top = Object.entries(per).sort((a, b) => b[1] - a[1])[0];
+  capRows.push({ id: c.id, limit: real.limit, eligible: real.total, shown: real.ranked.length, uncapped: none.ranked.length, byBrand: removed(noBrand), byCat: removed(noCat), topBrand: top ? `${top[0]} ${top[1]}/${real.total}` : "-" });
+}
+
 // ---------- drop-out schedule ----------
 const NO_BRAND_PHOTO = "no product with expired authorisation, missing photo or missing brand appears";
 function dropOuts(d: Data, offset: number, b: Board) {
@@ -242,6 +263,7 @@ for (const offset of OFFSETS) {
   const b: Board = new Map();
   const impressions: Record<string, number> = {};
   dropOuts(d, offset, b);
+  capRows = [];
   let zero = 0;
   for (const c of RANKING_CASES) {
     const o = evaluate(d, offset, c, b, impressions);
@@ -262,6 +284,16 @@ for (const offset of OFFSETS) {
   const ex = exposure(x);
   const warnAt = d.ops.exposureWarnPct ?? 50;
   console.log(`  Zero-result queries: ${zero}/${RANKING_CASES.length} (${pct(zero, RANKING_CASES.length)}) [reported]`);
+  {
+    const short = capRows.filter((r) => r.uncapped > r.shown).sort((a, b) => b.uncapped - b.shown - (a.uncapped - a.shown) || a.id.localeCompare(b.id));
+    const sum = (k: "byBrand" | "byCat") => capRows.reduce((n, r) => n + r[k], 0);
+    console.log(`  Diversity caps [reported]: brand cap removed ${sum("byBrand")} products across ${capRows.filter((r) => r.byBrand).length} queries; category cap removed ${sum("byCat")} across ${capRows.filter((r) => r.byCat).length}; ${short.length}/${capRows.length} queries end short of their limit because of the caps (${short.reduce((n, r) => n + r.uncapped - r.shown, 0)} results in all).`);
+    for (const r of short.slice(0, 5)) console.log(`    ${r.id.padEnd(26)} shown ${r.shown}/${r.limit} (${r.uncapped} without caps; ${r.eligible} eligible); brand cap −${r.byBrand}, category cap −${r.byCat}; top brand ${r.topBrand}`);
+    const swapped = capRows.filter((r) => (r.byBrand || r.byCat) && r.uncapped <= r.shown).map((r) => r.id);
+    if (swapped.length) console.log(`    Caps changed which products show, but the list stayed full: ${swapped.join(", ")}`);
+    const alder = capRows.find((r) => r.id === "brand-building-4-wide");
+    if (alder) console.log(`    Example, 3-5 building (room for ${alder.limit}): shown ${alder.shown}, ${alder.uncapped} without caps, ${alder.eligible} eligible; top brand ${alder.topBrand}; brand cap −${alder.byBrand}.`);
+  }
   console.log(`  Top-5 impression share: ${(ex.topShare * 100).toFixed(1)}% of ${ex.total} cards (warn above ${warnAt}%: ${ex.warn ? "WOULD WARN" : "ok"}) [reported]`);
   if (offset === 0) {
     console.log("  10 most-shown products:");

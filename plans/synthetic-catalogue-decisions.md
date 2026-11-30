@@ -356,13 +356,13 @@ Owner sign-off on 2026-11-28: "Commit this phase and move to the next phase."
   atlas" are live. The scraper refuses to refresh them, so they will eventually go stale (30 days), but
   until then they show. Decide whether visibility should also require a current brand authorisation (and a
   photo and brand).
-- **F2. The docs disagree on when the dino puzzle goes stale.** `docs/docs/04-ranking-and-gate.md` says +10
+- **F2 (fixed, see D31). The docs disagree on when the dino puzzle goes stale.** `docs/docs/04-ranking-and-gate.md` says +10
   days; the Ops page note says +7. It is checked 24 days ago, so it goes stale at +7.
 - **F3. `config/CLARIFY-CONFIRM-DETAIL.md` and `scripts/session-start.sh` are missing** from dev-agent-skills,
   although `AGENTS.md` points at both. The checks were run by hand this session.
 - **F4 (fixed, see D30). "who is 3" loses the age.** The rules parser reads "gift for my nephew who is 3" with no age (only
   recipient and gender). "my 3 year old nephew" works. Parser work was out of scope here.
-- **F5. The brand cap shrinks big result lists.** For "3-5 building" with room for 12, only 5 results come back
+- **F5 (measured, see D32; decision open). The brand cap shrinks big result lists.** For "3-5 building" with room for 12, only 5 results come back
   (4 at +26). Seven of the cell's products are Alder's, and the cap of 2 removes the rest. With real
   products, a dense cell dominated by a few brands will look thin to parents.
 - **F7. Hinglish possessives read as the parent's own child.** "bhai ka beta" or "didi ki beti" gives recipient
@@ -446,4 +446,57 @@ Owner sign-off on 2026-11-28: "Commit this phase and move to the next phase."
   - `FLOOR` is raised to 0.998 / 234.
   - The pirate injection case stays with the model.
 - **Not done:** Hinglish possessives (finding F7).
+
+### D31. The dino puzzle goes stale at +7, pinned by a test (F2)
+- **What:**
+  - The dino puzzle's `lastCheckedAt` is 24 days before the demo's today. `visibility()` hides a product when
+    more than `STALE_DAYS` (30) days have passed, so it is visible at +6 and stale from +7.
+  - `04-ranking-and-gate.md` said +10; it now says +7. The Ops note already said +7. How it works doesn't
+    mention it.
+  - The old smoke test ("stale at +10d") still holds and stays, relabelled "still stale"; its comment now says +7.
+  - A new smoke test works out the day from the seed (`STALE_DAYS − days since check + 1`), checks the switch at
+    +6/+7, and reads `04-ranking-and-gate.md` and `app/admin/ops/page.tsx`: both must state that same day.
+- **Why:**
+  - The docs can't drift silently again: changing the seed or either text without the other fails `test:logic`.
+  - Checked by setting the doc back to +10 by hand: the test failed, then the doc was restored.
+
+### D32. What the diversity caps cost, measured (F5). The decision is the owner's.
+- **What:**
+  - `ranking-eval.ts` has a new REPORTED section, "Diversity caps". It never fails the run.
+  - For every query (boundary cases excluded, as they already turn the caps off), it re-runs the same search
+    three times: brand cap off, category cap off, and both off. It counts the products each cap alone kept off
+    the list, and the queries left short of their limit because of the caps (top 5).
+  - It names the 3-5 building cell as an example.
+  - The caps (`maxPerBrand` 2, `maxPerCategory`) are unchanged.
+- **Result** (synthetic catalogue, DUMMY data):
+
+  | Offset | Brand cap removed | Category cap removed | Queries short of the limit because of the caps |
+  | --- | --- | --- | --- |
+  | +0 | 9 products, 4 queries | 6 products, 4 queries | 1 of 42 (6 results) |
+  | +10 | 9 products, 4 queries | 6 products, 4 queries | 1 of 42 (6 results) |
+  | +26 | 9 products, 5 queries | 6 products, 4 queries | 1 of 42 (5 results) |
+
+  - The one short query is the example, `brand-building-4-wide` (3-5 building, room for 12): 5 shown of 11
+    eligible (4 of 9 at +26). Alder owns 7 of the 11, and the brand cap removes 6 (5 at +26).
+  - The category cap never shortens a list. It only swaps products in vague queries, where other categories
+    fill the gap.
+  - In the other cap-affected queries (vague-11, vague-13, int-dino-4-1000, int-slots-building-9,
+    gift-birthday-5, gift-nephew-3, brand-building-4-vague, plus repeat-vague-4 at +26), the caps change which
+    products show but the list stays full.
+- **Options:**
+  1. **Keep the cap as it is.** Simplest. Lists stay varied, but a cell dominated by one brand looks thin:
+     5 of 12 here.
+  2. **Relax before "no match" (backfill).** Pick with the cap as today. If the list is still short of the
+     limit, fill the rest from the capped-out products in score order. The top of the list stays varied, and
+     no eligible product is held back while there is room for it.
+  3. **Raise the cap when one brand dominates a cell** (for example, the cap rises to 3-4 when one brand owns
+     more than half the eligible products). More rules and a threshold to tune, and still possibly short.
+- **Recommendation:** option 2.
+  - It changes only the 1 query in 42 that is actually short, and leaves the other 41 lists exactly as they are.
+  - It needs no new threshold.
+  - It matches the "never a dead end" rule already used for relax pills.
+  - It would also change the hard check "diversity caps" (which assumes the cap always holds), so it needs its
+    own decision.
+  - The numbers come from dummy data, and real catalogues may have more brand-dominated cells. **Not changed:
+    the owner decides.**
 

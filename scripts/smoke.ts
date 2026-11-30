@@ -4,7 +4,8 @@ import { makeSyntheticProducts, SYN_MISSING_BRAND } from "../lib/synthetic";
 import { rulesParse, needsLlm, llmParse, missingSlots, validateModelSlots, mergeModelBelowRules, MODEL_SLOT_SCHEMA } from "../lib/parser";
 import { regression, refreshBrand, scrapeUrl } from "../lib/scraper";
 import { initialChat, runTurn, planTextTurn, Act } from "../lib/chat";
-import { visibility, publishGate, todayOf } from "../lib/gate";
+import { visibility, publishGate, todayOf, daysBetween, STALE_DAYS } from "../lib/gate";
+import { readFileSync } from "node:fs";
 import { recordSpend, chatMetrics } from "../lib/admin";
 import { parseSalesCsv } from "../lib/csv";
 import { encodeWishlist, decodeWishlist, WISHLIST_TITLES } from "../lib/wishlist";
@@ -81,14 +82,14 @@ ok((chat.msgs[chat.msgs.length - 1].cards?.length ?? 0) > 0, "ISI query returns 
 run("CE marked toys for a 2 year old");
 ok(/don't hold a current evidence record/.test(chat.msgs[chat.msgs.length - 1].text), "unsupported certification refused");
 
-// time travel: evidence expiry hides the stacker after +30 days; stale hides dino puzzle after +10 days
+// time travel: evidence expiry hides the stacker by +26 days; stale hides the dino puzzle from +7 days (pinned below)
 const stacker = d.products.find((p) => p.id === "p-rainbow-stacker")!;
 ok(visibility(d, stacker).visible, "stacker visible today");
 d.ops.clockOffsetDays = 26;
 ok(!visibility(d, stacker).visible, "stacker hidden at +26d (ISI evidence expired): " + visibility(d, stacker).reasons.join("; "));
 ok(visibility(d, d.products.find((p) => p.id === "p-drum-set")!).visible, "drum set still visible at +26d");
 d.ops.clockOffsetDays = 10;
-ok(!visibility(d, d.products.find((p) => p.id === "p-dino-puzzle")!).visible, "dino puzzle stale at +10d");
+ok(!visibility(d, d.products.find((p) => p.id === "p-dino-puzzle")!).visible, "dino puzzle still stale at +10d");
 d.ops.clockOffsetDays = 0;
 
 // gate
@@ -509,6 +510,22 @@ console.log("search age 6-8:", search(d, { age: "6-8" }).ranked.map((r) => d.pro
   const back = reseedCatalogue(flipped, base, true);
   ok(back.products.length === mine.products.length && back.ops.syntheticCatalogue === true && back.user?.name === "Parent", "switch on again: synthetic products back, account kept");
 }
+// F2: the day the dino puzzle goes stale, worked out from the seed, and pinned in the docs and the Ops note
+{
+  const g = makeSeed(new Date(), { synthetic: false });
+  const puzzle = g.products.find((p) => p.id === "p-dino-puzzle")!;
+  const checked = daysBetween(puzzle.lastCheckedAt, todayOf(g)); // days since last refresh at offset 0
+  const staleAt = STALE_DAYS - checked + 1; // first offset where "more than STALE_DAYS days" holds
+  g.ops.clockOffsetDays = staleAt - 1;
+  const before = visibility(g, puzzle).visible;
+  g.ops.clockOffsetDays = staleAt;
+  ok(checked === 24 && staleAt === 7 && before && !visibility(g, puzzle).visible, `dino puzzle: checked ${checked} days ago, visible at +${staleAt - 1}, stale at +${staleAt}`);
+  const say = (file: string, re: RegExp) => (readFileSync(new URL("../" + file, import.meta.url), "utf8").match(re) ?? [])[1];
+  const doc = say("docs/docs/04-ranking-and-gate.md", /dino puzzle[^;.]*?goes stale at \+(\d+) days/);
+  const ops = say("app/admin/ops/page.tsx", /\+(\d+) days<\/b> → Dinosaur floor puzzle goes stale/);
+  ok(doc === String(staleAt) && ops === String(staleAt), `dino puzzle stale day stated as +${staleAt} in 04-ranking-and-gate.md (+${doc}) and the Ops note (+${ops})`);
+}
+
 // F4 and the long-message gaps: bare age after "is"/"'s", relatives' children, compound interests
 {
   const age = (m: string) => rulesParse(m).slots.age;

@@ -110,7 +110,7 @@ not published (with reason), brand not on file, brand authorisation missing or e
 missing/expired evidence per asserted claim, stale (> `STALE_DAYS` = 30 days
 since `lastCheckedAt`), no active route. Use Admin > Ops "+N days" buttons to time-travel and watch products
 drop out of search. Seeded examples: the rainbow stacker's ISI evidence expires about 26-30 days out
-("ISI-marked." in its description makes lint assert the claim); the dino puzzle goes stale at +10 days;
+("ISI-marked." in its description makes lint assert the claim); the dino puzzle (last checked 24 days ago) goes stale at +7 days;
 the drum set stays visible at +26. Banyan Books' authorisation expired 35 days before the demo's today,
 so its two published books (picture book box set, space atlas) are hidden with that reason at every offset.
 
