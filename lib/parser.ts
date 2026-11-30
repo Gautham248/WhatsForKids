@@ -262,6 +262,9 @@ const OWN_RE = new RegExp(`\\bmy (?:[\\d.]+\\s*-?\\s*(?:${YEARS_UNIT}|months?|mo
 const RELATIVE_CHILD_RE = new RegExp(`\\b(?:${alt(["sister", "brother", "friend", "cousin", "neighbour", "neighbor", "colleague", "aunt", "aunty", "auntie", "uncle"])})s\\s+(?:${alt(OWN_PEOPLE)})s?\\b`);
 /** "bhai ka beta", "didi ki beti", "mere dost ke bete": the Hinglish form of the line above (D35). */
 const HINGLISH_RELATIVE_CHILD_RE = new RegExp(`\\b(?:${alt(HINGLISH_RELATIVES)})\\s+(?:ka|ki|ke)\\s+(?:${alt(HINGLISH_CHILDREN)})\\b`);
+/** The owner in "X's Y" ("daughters classmate" after norm(), "sons best friend"): a gendered owner word says nothing
+ * about the child the gift is for, so it is left out of the gender count (D36). */
+const GENDERED_OWNER_RE = new RegExp(`\\b(?:${alt([...BOY_WORDS, ...GIRL_WORDS])})s\\s+(?=(?:(?:best|close|little|school|new|old)\\s+)?(?:${alt([...OWN_PEOPLE, ...GIFT_PEOPLE])})s?\\b)`, "g");
 const BOY_RE = new RegExp(`\\b(${alt(BOY_WORDS)})\\b`);
 const GIRL_RE = new RegExp(`\\b(${alt(GIRL_WORDS)})\\b`);
 const BIRTHDAY_RE = new RegExp(`\\b(${alt(BIRTHDAY_WORDS)})\\b`);
@@ -478,8 +481,9 @@ export function rulesParse(text: string): Parse {
     confidence.occasion = "high";
   }
 
-  const boys = [...tm.matchAll(new RegExp(BOY_RE.source, "g"))].map((m) => m[0]);
-  const girls = [...tm.matchAll(new RegExp(GIRL_RE.source, "g"))].map((m) => m[0]);
+  const tg = tm.replace(GENDERED_OWNER_RE, "");
+  const boys = [...tg.matchAll(new RegExp(BOY_RE.source, "g"))].map((m) => m[0]);
+  const girls = [...tg.matchAll(new RegExp(GIRL_RE.source, "g"))].map((m) => m[0]);
   if (boys.length && !girls.length) slots.gender = "boy" as Gender;
   else if (girls.length && !boys.length) slots.gender = "girl" as Gender;
   if (slots.gender) {

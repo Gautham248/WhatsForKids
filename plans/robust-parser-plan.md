@@ -467,6 +467,7 @@ Decisions already made (2026-11-26):
 - **Golden set, same 214 cases:** 213/214 (was 209). Every bucket 100% except injection (9/10, the pirate case, left to the model). Would call the model: 15.4% (unchanged).
 - **Golden set with 21 new hand-labelled cases** (7 clean, 6 number-format negatives, 7 age formats, 1 several children): **234/235**, slot accuracy **99.8%** (1070/1072), would call the model **14.0%** (33/235).
 - **Hinglish possessives (D35), 6 more hand-labelled cases** ("bhai ka beta", "didi ki beti", and "mera beta" staying own): **240/241**, slot accuracy **99.8%** (1106/1108), would call the model **13.7%** (33/241).
+- **Owner in "X's Y" (D36), 5 more hand-labelled cases** ("my daughter's classmate" has no gender; "my daughter's friend, he is 6" is a boy): **245/246**, slot accuracy **99.8%** (1138/1140), would call the model **13.4%** (33/246).
 - **Floor:** `FLOOR` raised to 0.998 / 234.
 - **Example message:** "something for a kid who is 4" is now read by the rules, so the "needs the model" example in smoke tests, the Ops page and How it works is "something for a kid in their fourth year".
 

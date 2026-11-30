@@ -532,3 +532,20 @@ Owner sign-off on 2026-11-28: "Commit this phase and move to the next phase."
   slot accuracy 99.8%, model share 13.7%. `FLOOR` raised to 240. With the rule removed, 5 of the 6 fail.
 - **Not done:** "beta ka birthday" is read as a gift because "birthday" is a gift word; that is older than this
   change and was left alone.
+
+### D36. The owner in "X's Y" does not set gender; "beta ka birthday" stays a gift
+- **Decided by:** the owner, 2026-11-30 (both points).
+- **What:**
+  - `GENDERED_OWNER_RE` in `lib/parser.ts` drops a gendered owner word right before a person word (optionally
+    after best, close, little, school, new or old) before gender is counted: "daughters classmate", "sons best
+    friend" after `norm()`. Gender then comes only from the child the gift is for, and from pronouns.
+  - Before: "birthday party for my daughter's classmate" gave girl; "my son's friend turns 7" gave boy; "for my
+    daughter's friend, he is 6" gave no gender (girl and boy cancelled out). After: none, none, boy.
+  - Gender is wording only, so ranking is not affected. No new vocabulary values.
+- **Golden:** 5 new hand-labelled cases. Three use `gender: undefined`, an explicit label that gender must come
+  back empty (the scorer checks an optional key whenever it is present in the label). 245/246, slot accuracy
+  99.8%, model share 13.4%. `FLOOR` raised to 245. With the rule removed, 4 of the 5 fail.
+- **"beta ka birthday" is read as a gift, and that is intended.** The existing hand labels already treat a
+  birthday present as a gift ("she is 2 days away from her birthday", "janamdin ke liye gift, beti 6 saal"),
+  and ranking then favours giftable products, which suits a birthday present for one's own child too. No change.
+

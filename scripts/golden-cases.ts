@@ -97,6 +97,13 @@ export const CASES: GoldenCase[] = [
   c("clean", "my daughter loves drawing and painting", { recipient: "own", gender: "girl", category: "art", interests: ["art"] }),
   c("clean", "my son loves building things, under 1000", { recipient: "own", gender: "boy", budget: 1000, category: "building", interests: ["building"] }),
   c("clean", "roleplay set for a 4 year old", { age: "3-5", category: "pretend", interests: ["pretend"] }),
+  // gap fixes (D36): the owner in "X's Y" does not set gender; only the child the gift is for (and pronouns) do.
+  // `gender: undefined` is an explicit label: gender must come back empty.
+  c("clean", "birthday party for my daughter's classmate", { recipient: "gift", occasion: "birthday", gender: undefined }),
+  c("clean", "my son's friend turns 7, birthday gift", { age: "6-8", recipient: "gift", occasion: "birthday", gender: undefined }),
+  c("clean", "for my daughter's friend, he is 6", { age: "6-8", recipient: "gift", gender: "boy" }),
+  c("clean", "gift for my daughter's classmate, she is 6", { age: "6-8", recipient: "gift", gender: "girl" }),
+  c("clean", "something for my son's best friend who loves trains", { recipient: "gift", interests: ["vehicles"], gender: undefined }),
   // ---------- number formats: budgets written many ways ----------
   c("number formats", "budget 1.5k for a 6 year old", { age: "6-8", budget: 1000 }),
   c("number formats", "under 2k for a 5 year old", { age: "3-5", budget: 2000 }),
