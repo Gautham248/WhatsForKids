@@ -4,8 +4,8 @@ Files: `lib/rank.ts` (search), `lib/gate.ts` (rules), `lib/admin.ts` (stage move
 
 ## Search pipeline (`search(d, slots, shown)` in `lib/rank.ts`)
 
-1. **Visibility funnel.** Start from `visibility(d, p).visible` (published, evidence current for every asserted
-   claim, refreshed within 30 days, active route). Each later filter appends a row to `funnel` (shown in
+1. **Visibility funnel.** Start from `visibility(d, p).visible` (published, brand on file, brand authorisation
+   current, photo set, evidence current for every asserted claim, refreshed within 30 days, active route). Each later filter appends a row to `funnel` (shown in
    the Inspector).
 2. **Filters**: age overlap with the band (`overlapsBand`), `price <= budget cap`, personalisable (only
    products with a `personalisation` note, when the slot is set), `category ===`. Gender is never a filter.
@@ -106,11 +106,17 @@ every move appends a `StatusLog` and bumps `catalogueVersion`.
 ## Visibility and time
 
 `visibility(d, p)` is derived on read from the demo clock (`nowOf`, `todayOf`, `ops.clockOffsetDays`):
-not published (with reason), missing/expired evidence per asserted claim, stale (> `STALE_DAYS` = 30 days
+not published (with reason), brand not on file, brand authorisation missing or expired, no photo,
+missing/expired evidence per asserted claim, stale (> `STALE_DAYS` = 30 days
 since `lastCheckedAt`), no active route. Use Admin > Ops "+N days" buttons to time-travel and watch products
 drop out of search. Seeded examples: the rainbow stacker's ISI evidence expires about 26-30 days out
 ("ISI-marked." in its description makes lint assert the claim); the dino puzzle goes stale at +10 days;
-the drum set stays visible at +26.
+the drum set stays visible at +26. Banyan Books' authorisation expired 35 days before the demo's today,
+so its two published books (picture book box set, space atlas) are hidden with that reason at every offset.
+
+The brand, authorisation and photo conditions are shared helpers in `lib/gate.ts` (`brandOnFile`,
+`authorisationCurrent`, `photoSet`) that both `publishGate` and `visibility` call, so a product can't pass the
+gate on a condition that `visibility` later ignores. A smoke test checks the two agree for every product.
 
 ## Purchase routes and click-out
 

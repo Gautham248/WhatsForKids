@@ -509,5 +509,55 @@ console.log("search age 6-8:", search(d, { age: "6-8" }).ranked.map((r) => d.pro
   const back = reseedCatalogue(flipped, base, true);
   ok(back.products.length === mine.products.length && back.ops.syntheticCatalogue === true && back.user?.name === "Parent", "switch on again: synthetic products back, account kept");
 }
+// F1: visibility checks what the publish gate checks (brand on file, authorisation current, photo set)
+{
+  const g = makeSeed(new Date(), { synthetic: false });
+  const get = (id: string) => g.products.find((p) => p.id === id)!;
+  const why = (id: string) => visibility(g, get(id)).reasons.join("; ");
+  const box = get("p-story-box");
+  const banyan = g.brands.find((b) => b.id === "b-banyan")!;
+  // (a) expired brand authorisation hides a published product, with its own reason
+  ok(box.status === "published" && !visibility(g, box).visible && /Brand authorisation expired on/.test(why(box.id)), "F1a: Banyan story box hidden, authorisation expired: " + why(box.id));
+  ok(!visibility(g, get("p-space-atlas")).visible, "F1a: Banyan space atlas hidden too");
+  // (d) restoring the authorisation makes it visible again
+  const oldExpiry = banyan.authorisation!.expiresOn;
+  banyan.authorisation!.expiresOn = "2099-01-01";
+  ok(visibility(g, box).visible, "F1d: authorisation renewed → story box visible again: " + why(box.id));
+  banyan.authorisation = null;
+  ok(!visibility(g, box).visible && /No brand authorisation on file/.test(why(box.id)), "F1a: no authorisation at all → hidden: " + why(box.id));
+  banyan.authorisation = { doc: "x.pdf", grantedOn: "2020-01-01", expiresOn: oldExpiry };
+  // (b) removing the photo hides it; (d) restoring it shows it again
+  const gear = get("p-gear-set");
+  ok(visibility(g, gear).visible, "F1: gear set visible to start with");
+  const photo = gear.photo;
+  gear.photo = "  ";
+  ok(!visibility(g, gear).visible && why(gear.id) === "No photo", "F1b: photo removed → hidden: " + why(gear.id));
+  gear.photo = photo;
+  ok(visibility(g, gear).visible, "F1d: photo restored → visible again");
+  // (c) an unknown brand id hides it; (d) pointing back shows it again
+  const brandId = gear.brandId;
+  gear.brandId = "b-nobody";
+  ok(!visibility(g, gear).visible && /Brand not on file/.test(why(gear.id)) && /No brand authorisation on file/.test(why(gear.id)), "F1c: unknown brand → hidden: " + why(gear.id));
+  gear.brandId = brandId;
+  ok(visibility(g, gear).visible, "F1d: brand restored → visible again");
+  // search and the history list go through visibility too
+  ok(!search(makeSeed(new Date(), { synthetic: false }), { age: "3-5", category: "books" }).ranked.some((r) => r.id === "p-story-box"), "F1: story box not in search for 3-5 books");
+  // (e) publishGate and visibility agree on the three conditions, every product, both catalogues, three offsets
+  const disagree: string[] = [];
+  for (const synthetic of [false, true]) for (const off of [0, 10, 26]) {
+    const h = makeSeed(new Date(), { synthetic });
+    h.ops.clockOffsetDays = off;
+    for (const p of h.products) {
+      const gate = Object.fromEntries(publishGate(h, p).map((x) => [x.key, x]));
+      const gateFails = { brand: gate.name.detail === "no brand on file", auth: !gate.auth.ok, photo: !gate.photo.ok };
+      if (p.status !== "published") continue;
+      const r = visibility(h, p).reasons;
+      const visFails = { brand: r.includes("Brand not on file"), auth: r.some((x) => /^(Brand authorisation expired on|No brand authorisation on file)/.test(x)), photo: r.includes("No photo") };
+      if (JSON.stringify(gateFails) !== JSON.stringify(visFails)) disagree.push(`${synthetic ? "syn" : "hand"}+${off} ${p.id} gate ${JSON.stringify(gateFails)} vis ${JSON.stringify(visFails)}`);
+    }
+  }
+  ok(!disagree.length, "F1e: publishGate and visibility agree on brand/authorisation/photo for every published product " + disagree.slice(0, 3).join(" | "));
+}
+
 console.log(fails ? `${fails} FAILED` : "ALL OK");
 process.exit(fails ? 1 : 0);

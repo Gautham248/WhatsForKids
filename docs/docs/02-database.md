@@ -114,8 +114,8 @@ only if logs show many "interest not in vocabulary" parses.
 - `publish_gate(pid)` returns 9 checks (age, price, url, category, authorisation, profile, >= 3 reason
   lines, active route + disclosure, evidence). `BEFORE UPDATE OF status` trigger blocks any move to
   `published` that fails. It cannot be skipped by an admin screen, only fixed.
-- `sweep_catalogue()` (nightly, worker) suspends published products that fail visibility (stale > 30 days,
-  no active route, evidence missing/expired), writes `product_status_log`, and returns ids so the CDN
+- `sweep_catalogue()` (nightly, worker) suspends published products that fail visibility (no photo, brand
+  authorisation missing or expired, stale > 30 days, no active route, evidence missing/expired), writes `product_status_log`, and returns ids so the CDN
   cache can be purged.
 
 **Known difference from the demo:** the demo hides such products on read (so time travel is reversible);

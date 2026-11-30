@@ -3,6 +3,7 @@
 // Runs the labelled cases in scripts/ranking-cases.ts against the demo data WITH the synthetic catalogue,
 // at demo-clock offsets 0, +10 and +26 days (on copies of the data), and checks properties:
 //   HARD (exit 1 if any fails): filters hold, no hidden/stale/evidence-missing/unpublished product appears,
+//     no product with expired authorisation, missing photo or missing brand appears,
 //     no eligible product is dropped, diversity caps, result limit, sponsored rules, budget boundaries,
 //     relax pills instead of a dead end, the budget step, cases parse as labelled, and the deliberate
 //     stale/expiring products drop out exactly on schedule.
@@ -44,8 +45,19 @@ const roomy = (d: Data) => { d.ops.limitSpecific = 20; d.ops.limitVague = 20; };
 
 // ---------- independent oracles (do not reuse search's own filter code) ----------
 const prod = (d: Data, id: string) => d.products.find((p) => p.id === id)!;
+/** Brand on file, authorisation current, photo set: read straight from the data, not via lib/gate.ts helpers. */
+function brandPhotoWhy(d: Data, p: Product): string | null {
+  const brand = d.brands.find((x) => x.id === p.brandId);
+  if (!brand) return `brand ${p.brandId || "(none)"} not on file`;
+  if (!brand.authorisation) return `brand ${brand.id} has no authorisation`;
+  if (brand.authorisation.expiresOn < todayOf(d)) return `brand ${brand.id} authorisation expired ${brand.authorisation.expiresOn}`;
+  if (!p.photo || !p.photo.trim()) return "no photo";
+  return null;
+}
 function hiddenWhy(d: Data, p: Product, offset: number): string | null {
   if (p.status !== "published") return `status ${p.status}`;
+  const bp = brandPhotoWhy(d, p);
+  if (bp) return bp;
   if (daysBetween(p.lastCheckedAt, todayOf(d)) > STALE_DAYS) return "stale";
   if (d.routes[p.id]?.status !== "active") return "no active route";
   const cur = evidenceCurrent(d, p.id);
@@ -129,6 +141,8 @@ function evaluate(d: Data, offset: number, c: RankCase, b: Board, impressions: R
     check(b, "every result passes the filters", true, !f, `${tag} ${r.id}: ${f}`);
     const h = hiddenWhy(w, p, offset);
     check(b, "no hidden/stale/no-evidence/unpublished product", true, !h, `${tag} ${r.id}: ${h}`);
+    const bp = brandPhotoWhy(w, p);
+    check(b, NO_BRAND_PHOTO, true, !bp, `${tag} ${r.id}: ${bp}`);
   }
   if (o.result) {
     const eligible = w.products.filter((p) => !hiddenWhy(w, p, offset) && !filterWhy(p, s)).length;
@@ -206,7 +220,10 @@ function boundaryOnly(w: Data, c: RankCase, o: Outcome, b: Board, tag: string): 
 }
 
 // ---------- drop-out schedule ----------
+const NO_BRAND_PHOTO = "no product with expired authorisation, missing photo or missing brand appears";
 function dropOuts(d: Data, offset: number, b: Board) {
+  // The same property over the whole catalogue: no such product is visible anywhere (search, product page, lists).
+  for (const p of d.products) { const bp = brandPhotoWhy(d, p); if (bp) check(b, NO_BRAND_PHOTO, true, !visibility(d, p).visible, `+${offset} ${p.id} visible although ${bp}`); }
   const vis = (id: string) => visibility(d, prod(d, id)).visible;
   for (const id of SYN.stale) check(b, "stale products drop out at +10 exactly", true, vis(id) === offset < 10, `${id} visible=${vis(id)} at +${offset}`);
   for (const id of SYN.expiring) check(b, "expiring products drop out at +26 exactly", true, vis(id) === offset < 26, `${id} visible=${vis(id)} at +${offset}`);

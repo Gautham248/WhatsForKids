@@ -94,6 +94,7 @@ questions; the recommended option was taken for each.
   - It matches the brief.
   - **Banyan Books gets no synthetic products.** Its authorisation is expired, but `visibility()` doesn't
     check authorisation, so its products would appear to parents (see finding F1).
+    *(Since D28 `visibility()` does check it; the choice stands so Banyan stays a hand-made-only example.)*
   - Brand names contain "Test" and use `.example` URLs, so they can't be mistaken for real brands.
 
 ### D8. No-photo and no-brand products sit in Commercial onboarding, not Published
@@ -345,7 +346,7 @@ Owner sign-off on 2026-11-28: "Commit this phase and move to the next phase."
 
 ## Findings (not fixed; for the owner to decide)
 
-- **F1. `visibility()` checks less than the publish gate.** A published product stays visible to parents
+- **F1 (fixed, see D28). `visibility()` checks less than the publish gate.** A published product stays visible to parents
   when any of these happens later:
   - its photo is removed;
   - its brand is not on file;
@@ -364,3 +365,49 @@ Owner sign-off on 2026-11-28: "Commit this phase and move to the next phase."
 - **F5. The brand cap shrinks big result lists.** For "3-5 building" with room for 12, only 5 results come back
   (4 at +26). Seven of the cell's products are Alder's, and the cap of 2 removes the rest. With real
   products, a dense cell dominated by a few brands will look thin to parents.
+- **F6. Chat pills draw on products parents can't see.** Before any results, the interest pills count every
+  product, including drafts and hidden ones (`relevantInterests` in `lib/chat.ts`). The "Can be personalised"
+  pill appears when any product is `published`, even if that product is hidden. So a pill can lead to a
+  result list that doesn't contain what it offered. Found while fixing F1. Logged, not fixed, by the owner's choice.
+
+## Gap fixes
+
+### D28. Visibility checks brand, authorisation and photo, through helpers shared with the gate (F1)
+- **What:**
+  - `lib/gate.ts` has three helpers: `brandOnFile`, `authorisationCurrent` and `photoSet`. `publishGate` uses
+    them for its name-and-brand, photo and authorisation checks (labels and details unchanged).
+  - `visibility` uses the same helpers to hide a published product, with reasons "Brand not on file",
+    "Brand authorisation expired on <date>" or "No brand authorisation on file", and "No photo".
+  - An unknown brand shows both the brand reason and the authorisation reason, the same way the gate fails
+    both checks.
+  - Search, cert search, the product page, saved items, wishlist pages and `/out/[id]` already go through
+    `visibility()`. The History page listed names of past results without checking; it now shows only names
+    of products that are still visible.
+- **Why:**
+  - Before this, a product passed the gate once and stayed live after its authorisation expired.
+  - The shared helpers mean adding a "must hold to be live" condition in one place covers both.
+  - A comment above the helpers says so.
+- **Effect:**
+  - Banyan Books' "Picture book box set" and "Illustrated space atlas" are hidden at every offset.
+  - Visible products: hand-made only 21/20/19 → 19/18/17 at +0/+10/+26; with synthetic 174/170/166 →
+    172/168/164.
+  - The ranking drop-out schedule doesn't change: it counts synthetic products only, and Banyan has none.
+  - `spec-books-3` still returns 3 results.
+  - No change to the shape of saved data, so no `DATA_VERSION` or `KEY` bump.
+- **Tests:**
+  - Smoke F1a-F1e cover: expired, missing and renewed authorisation; photo removed and restored; unknown brand
+    and restored; story box absent from search; and gate/visibility agreement for every published product in
+    both catalogues at +0/+10/+26.
+  - `ranking-eval.ts`: the independent oracle reads brand, authorisation and photo straight from the data.
+  - New hard property: "no product with expired authorisation, missing photo or missing brand appears". It
+    checks every result and every product in the catalogue.
+
+### D29. The production schema gets the same rule
+- **What:**
+  - `docs/docs/schema.sql` `product_visible` requires `photo_asset_id IS NOT NULL` and a current
+    `brand_authorisation` row.
+  - `sweep_catalogue()` suspends with "No photo" or "Brand authorisation missing or expired".
+  - `02-database.md` lists both conditions.
+  - "Brand on file" needs no SQL check, because `brand_id` is `NOT NULL` with a foreign key.
+- **Why:** the production backend is built from this file, and it had the same gap as the demo. Owner approved.
+

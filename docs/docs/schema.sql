@@ -596,10 +596,15 @@ CREATE TRIGGER product_publish_gate BEFORE INSERT OR UPDATE OF status ON product
   FOR EACH ROW EXECUTE FUNCTION enforce_publish_gate();
 
 -- Parents only ever query this view. (Derived on read like the demo; the nightly sweep below also persists it.)
+-- The photo and authorisation conditions are the same ones publish_gate checks, so a product cannot stay
+-- visible after its brand's authorisation expires or its photo is removed (demo finding F1, decision D28).
+-- "Brand on file" needs no check here: product.brand_id is NOT NULL with a foreign key.
 CREATE VIEW product_visible AS
 SELECT p.*
 FROM product p
 WHERE p.status = 'published'
+  AND p.photo_asset_id IS NOT NULL
+  AND EXISTS (SELECT 1 FROM brand_authorisation a WHERE a.brand_id = p.brand_id AND a.expires_on >= current_date)
   AND p.last_checked_at >= now() - interval '30 days'
   AND EXISTS (SELECT 1 FROM purchase_route r WHERE r.product_id = p.id AND r.status = 'active')
   AND cardinality(missing_evidence(p.id)) = 0;
@@ -614,6 +619,8 @@ BEGIN
   WITH bad AS (
     SELECT p.id,
            CASE
+             WHEN p.photo_asset_id IS NULL THEN 'No photo'
+             WHEN NOT EXISTS (SELECT 1 FROM brand_authorisation a WHERE a.brand_id = p.brand_id AND a.expires_on >= current_date) THEN 'Brand authorisation missing or expired'
              WHEN p.last_checked_at < now() - interval '30 days' THEN 'Stale: not refreshed for 30 days'
              WHEN NOT EXISTS (SELECT 1 FROM purchase_route r WHERE r.product_id = p.id AND r.status = 'active') THEN 'No active purchase route'
              ELSE 'Evidence missing or expired: ' || array_to_string(missing_evidence(p.id), ', ')

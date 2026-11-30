@@ -3,6 +3,7 @@ import { useRouter } from "next/navigation";
 import { useApp } from "@/lib/store";
 import { Note } from "@/components/bits";
 import { describeSlots } from "@/lib/parser";
+import { visibility } from "@/lib/gate";
 
 export default function HistoryPage() {
   const { d, setLoginOpen, newChat, act, update } = useApp();
@@ -33,7 +34,7 @@ export default function HistoryPage() {
             <span className="spacer" />
             <span className="muted small">{new Date(h.at).toLocaleString()}</span>
           </div>
-          <div className="small muted">{h.productIds.map((id) => d.products.find((p) => p.id === id)?.name).filter(Boolean).join(" · ")}</div>
+          <div className="small muted">{h.productIds.map((id) => d.products.find((p) => p.id === id)).filter((p) => p && visibility(d, p).visible).map((p) => p!.name).join(" · ")}</div>
           <pre style={{ margin: "6px 0" }}>{JSON.stringify(h.slots)}</pre>
           <button
             className="btn sm"
