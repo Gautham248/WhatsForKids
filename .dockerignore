@@ -1,0 +1,16 @@
+# Build context is the repo root (docker/*.Dockerfile). Nothing secret or local may enter an image:
+# env files (Next copies backend/.env into .next/standalone otherwise; finding from T11), dependencies, build output.
+**/.env
+**/.env.*
+!**/.env.example
+**/node_modules
+**/.next
+.git
+.github
+.dev-agent
+graphify-out
+plans
+docs
+backend/parity-report.json
+**/*.log
+**/.DS_Store

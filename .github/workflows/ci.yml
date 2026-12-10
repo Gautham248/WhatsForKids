@@ -1,0 +1,126 @@
+# CI (plan 10.2, A5): every push and pull request. The database suites share one migrated template and drop every
+# wfk_test_ database when they finish, so they run one after another in a single job.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NEXT_TELEMETRY_DISABLED: "1"
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: wfk
+          POSTGRES_PASSWORD: wfk-ci-only
+          POSTGRES_DB: wfk_ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U wfk -d wfk_ci" --health-interval 2s --health-timeout 3s --health-retries 30
+    env:
+      DATABASE_URL: postgres://wfk:wfk-ci-only@localhost:5432/wfk_ci
+      WFK_ENV: ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install
+        run: npm ci
+
+      - name: Typecheck every workspace
+        run: |
+          npx tsc -p apps/demo --noEmit
+          npm -w packages/core run typecheck
+          npx tsc -p backend --noEmit
+
+      - name: Demo suites and build
+        run: |
+          npm run test:logic
+          npm run test:golden
+          npm run test:ranking
+          npm -w apps/demo run build
+
+      - name: Core unit and purity tests
+        run: npm run test:core
+
+      - name: Migrate the CI database
+        run: |
+          npm -w backend run db:checksums
+          npm -w backend run db:init -- --env ci
+
+      - name: Generated database types are current
+        run: |
+          npm -w backend run db:codegen
+          git diff --exit-code -- backend/src/db/types.ts
+
+      - name: Schema, parity, API, CSV, privacy and security suites
+        run: |
+          npm run test:schema
+          npm run test:parity
+          npm run test:api
+          npm run test:csv
+          npm run test:privacy
+          npm run test:security
+
+      - name: Backend build, and no model key in any client bundle
+        run: |
+          npm -w backend run build
+          if grep -rq "sk-ant" backend/.next/static; then echo "::error::an sk-ant string is in the client bundle"; exit 1; fi
+
+      - name: Upload the parity report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: parity-report
+          path: backend/parity-report.json
+          if-no-files-found: ignore
+
+  images:
+    # Builds the three images on every push (so a broken Dockerfile fails CI); pushes them, tagged with the commit,
+    # from main only.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    needs: test
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        image: [web, worker, backup]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Image name (registry paths must be lowercase)
+        id: name
+        run: echo "ref=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/wfk-${{ matrix.image }}:${{ github.sha }}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - name: Log in to GitHub Container Registry
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/${{ matrix.image }}.Dockerfile
+          build-args: APP_VERSION=${{ github.sha }}
+          push: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
+          tags: ${{ steps.name.outputs.ref }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,scope=${{ matrix.image }},mode=max

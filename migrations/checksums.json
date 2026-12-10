@@ -1,0 +1,20 @@
+{
+  "0001_enums.sql": "e37e3e803f23b14c931b6bde3a6df6b9ce6880fdf33cdd02d6df6474a384d62e",
+  "0002_vocabulary.sql": "f82fef0f995e382842fcaeebe6735dab310a0837cf82fd4c3d8cf4c6509782c0",
+  "0003_vocabulary_seed.sql": "d55a541c2486e917e85b5b04887fcc5b902f7de4956e1838c2a1262636ab1afb",
+  "0004_environment.sql": "9279b0df7e05ea0342c2d859b91de26d6f11a5854dab0ce9dbbc6488ce0dd04c",
+  "0005_users_assets_consent.sql": "ee46aa5bc0d9acd54222795cb6298195f567fdd4537c46a591c3568ff279617c",
+  "0006_catalogue.sql": "f67c1eff74cb4c0099ba12757809c48bfc5baf7382113eda506e05431a6d06bc",
+  "0007_synthetic_guard.sql": "f22e04c763ed0db675708937d7c25f3ccb3f49db2d752847422395a1a3d4f0b0",
+  "0008_editorial_evidence.sql": "5e1b0f44e1ddea0aeac0473b66fd499c3a5cc5986fb1fd234c42a6914c6d9efd",
+  "0009_commercial.sql": "bcdbada60aa89c7d21975a1c56a0bb22896d78603e4de2b51f16ec0eded3f3eb",
+  "0010_parent_data.sql": "fb28eb4d70229c926cfed9a72db4df67e0d2feaac44c8a7d30a2ca2c4f5079b2",
+  "0011_sessions_events_spend.sql": "c198048b9ff38e754bcf661c556bf3e04c32f2087c0c0828e0b49e07b881986c",
+  "0012_scraper.sql": "1db9934e2ee643ea7ac785a29fcc4f5cb8fdfec6106bf27513b4ceab81b3f148",
+  "0013_catalogue_state.sql": "f524fa557b27ed9277e88bd27020c9029c6e050b0b14751cbcb8b4b8d809a0b1",
+  "0014_rules_v1.sql": "19bc8e717bf710700ab9cbb65e198ccf85b414bbcd5aaa9e465c9b34bb51bb3d",
+  "0015_import_run.sql": "804e3fe21216f7170e7f2348ed8dd492d7f1c5cdfeb15528dfec5dccdf62164d",
+  "0016_metrics.sql": "bb3ff37dfb20ff907c4dfc0f2c8fe988bc36381a934ad5589199fe88ccf73dce",
+  "0017_rules_v2.sql": "79a883d621950324b37f9b7751ac09b34e6fb97e9e080c1336b0099baadf1702",
+  "0018_metrics_v2.sql": "7d26fc374a571d330d020cc456f5d45d08856623548ca5eb2807c40c387a4676"
+}

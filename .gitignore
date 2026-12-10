@@ -6,3 +6,7 @@ next-env.d.ts
 graphify-out/
 .dev-agent/
 .env*
+!.env.example
+
+# Written by npm run test:parity when the demo and Postgres disagree
+backend/parity-report.json

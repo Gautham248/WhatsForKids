@@ -1,0 +1,95 @@
+# Local development for What's for Kids (plan 10.1).
+#   Postgres only (what the tests need):  docker compose -f docker/compose.dev.yml up -d
+#   Everything (adds MinIO, web, worker): docker compose -f docker/compose.dev.yml --profile dev up
+# Postgres is bound to 127.0.0.1:5442 so it never clashes with other local Postgres containers on 5432-5434.
+# Stop: docker compose -f docker/compose.dev.yml --profile dev down   (add -v to delete the data volumes)
+# All credentials here are dev-only. Containers install their own node_modules into a volume (the host's are built
+# for macOS), so the first `--profile dev up` takes a few minutes.
+name: wfk-dev
+
+x-dev-env: &dev-env
+  WFK_ENV: dev
+  DATABASE_URL: postgres://wfk:wfk-dev-only@postgres:5432/wfk_dev
+  S3_ENDPOINT: http://minio:9000
+  S3_BUCKET: wfk-dev
+  S3_ACCESS_KEY: wfk-dev-minio
+  S3_SECRET_KEY: wfk-dev-minio-secret
+  NEXT_TELEMETRY_DISABLED: "1"
+
+x-dev-app: &dev-app
+  image: node:24-alpine
+  profiles: [dev]
+  working_dir: /repo
+  environment: *dev-env
+  volumes:
+    - ..:/repo
+    - wfk-dev-node-modules:/repo/node_modules
+  depends_on:
+    postgres: { condition: service_healthy }
+    deps: { condition: service_completed_successfully }
+    minio-init: { condition: service_completed_successfully }
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: wfk-dev-postgres
+    environment:
+      POSTGRES_USER: wfk
+      POSTGRES_PASSWORD: wfk-dev-only
+      POSTGRES_DB: wfk_dev
+    command: ["postgres", "-c", "log_parameter_max_length=0", "-c", "log_parameter_max_length_on_error=0"]
+    ports:
+      - "127.0.0.1:5442:5432"
+    volumes:
+      - wfk-dev-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wfk -d wfk_dev"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  minio:
+    image: minio/minio:${MINIO_TAG:-latest}
+    profiles: [dev]
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: wfk-dev-minio
+      MINIO_ROOT_PASSWORD: wfk-dev-minio-secret
+    ports: ["127.0.0.1:9000:9000", "127.0.0.1:9001:9001"]
+    volumes: [wfk-dev-minio:/data]
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  minio-init:
+    image: minio/mc:${MINIO_MC_TAG:-latest}
+    profiles: [dev]
+    depends_on: { minio: { condition: service_healthy } }
+    entrypoint: ["/bin/sh", "-c", "mc alias set local http://minio:9000 wfk-dev-minio wfk-dev-minio-secret && mc mb --ignore-existing local/wfk-dev"]
+
+  deps:
+    image: node:24-alpine
+    profiles: [dev]
+    working_dir: /repo
+    volumes:
+      - ..:/repo
+      - wfk-dev-node-modules:/repo/node_modules
+    command: ["npm", "ci", "--workspace", "backend", "--include-workspace-root", "--ignore-scripts"]
+
+  web:
+    <<: *dev-app
+    command: ["sh", "-c", "npm -w backend run db:migrate && npm -w backend run dev -- --hostname 0.0.0.0"]
+    ports: ["127.0.0.1:3100:3100"]
+
+  worker:
+    <<: *dev-app
+    command: ["sh", "-c", "cd backend && node --import tsx --watch worker/index.ts"]
+    depends_on:
+      web: { condition: service_started }
+
+volumes:
+  wfk-dev-pgdata:
+  wfk-dev-minio:
+  wfk-dev-node-modules:

@@ -1,28 +1,34 @@
 {
-  "name": "whats-for-kids-demo",
+  "name": "whats-for-kids",
   "version": "0.1.0",
   "private": true,
-  "engines": { "node": ">=20" },
-  "description": "Clickable demo of the What's for Kids discovery platform. Dummy data only.",
+  "description": "What's for Kids: the clickable demo (apps/demo), shared logic (packages/core) and the production backend (backend/).",
+  "engines": {
+    "node": ">=20"
+  },
+  "workspaces": [
+    "apps/*",
+    "backend",
+    "packages/*"
+  ],
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
-    "test:logic": "tsx scripts/smoke.ts",
-    "test:golden": "tsx scripts/golden.ts",
-    "test:ranking": "tsx scripts/ranking-eval.ts"
-  },
-  "dependencies": {
-    "@anthropic-ai/sdk": "^1.14.0",
-    "next": "^16.4.6",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1"
-  },
-  "devDependencies": {
-    "@types/node": "^22.0.0",
-    "@types/react": "^19.0.0",
-    "@types/react-dom": "^19.0.0",
-    "tsx": "^4.19.0",
-    "typescript": "^5.6.0"
+    "dev": "npm -w apps/demo run dev",
+    "build": "npm -w apps/demo run build",
+    "test:logic": "npm -w apps/demo run test:logic",
+    "test:golden": "npm -w apps/demo run test:golden",
+    "test:ranking": "npm -w apps/demo run test:ranking",
+    "test:core": "npm -w packages/core test",
+    "test:schema": "npm -w backend run test:schema",
+    "test:parity": "npm -w backend run test:parity",
+    "db:migrate": "npm -w backend run db:migrate",
+    "db:init": "npm -w backend run db:init --",
+    "test:api": "npm -w backend run test:api",
+    "test:csv": "npm -w packages/core exec -- vitest run test/csv.spec.ts && npm -w backend run test:csv",
+    "csv:import": "npm -w backend run csv:import --",
+    "csv:export": "npm -w backend run csv:export --",
+    "sales:import": "npm -w backend run sales:import --",
+    "worker": "npm -w backend run worker",
+    "test:privacy": "npm -w backend run test:privacy",
+    "test:security": "npm -w packages/core exec -- vitest run test/csv.spec.ts && npm -w backend run test:security"
   }
 }

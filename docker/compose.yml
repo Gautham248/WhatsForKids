@@ -1,0 +1,133 @@
+# Staging and production on the VPS (plan 3, 10.3-10.5). One project per environment:
+#   docker compose -f docker/compose.yml --env-file /etc/wfk/<env>.env -p wfk-<env> pull
+#   docker compose -f docker/compose.yml --env-file /etc/wfk/<env>.env -p wfk-<env> run --rm migrate
+#   docker compose -f docker/compose.yml --env-file /etc/wfk/<env>.env -p wfk-<env> up -d
+# The env file holds non-secret settings only (WFK_ENV, IMAGE_REGISTRY e.g. ghcr.io/<owner>, IMAGE_TAG = the commit
+# sha CI pushed, SITE_ADDRESS, S3_ENDPOINT, ...). Secrets are files
+# in WFK_SECRETS_DIR (default /etc/wfk/secrets, mode 600), mounted as Docker secrets and read through <NAME>_FILE.
+# Only Caddy publishes ports. Postgres is reachable from the other containers only.
+
+x-app-env: &app-env
+  WFK_ENV: ${WFK_ENV:?set WFK_ENV}
+  APP_VERSION: ${IMAGE_TAG:?set IMAGE_TAG}
+  DATABASE_URL_FILE: /run/secrets/database_url
+  IP_HASH_KEY_FILE: /run/secrets/ip_hash_key
+  DEVICE_HASH_KEY_FILE: /run/secrets/device_hash_key
+  ANTHROPIC_API_KEY_FILE: /run/secrets/anthropic_api_key
+  PARSER_MODEL_ENABLED: ${PARSER_MODEL_ENABLED:-0}
+  # Load tests on staging only (docs/runbooks/load-test.md); the app refuses it in production.
+  PARSER_MODEL_SIMULATED: ${PARSER_MODEL_SIMULATED:-0}
+  S3_ENDPOINT: ${S3_ENDPOINT:-}
+  S3_BUCKET: ${S3_BUCKET:-}
+  S3_REGION: ${S3_REGION:-us-east-1}
+  S3_ACCESS_KEY_FILE: /run/secrets/s3_access_key
+  S3_SECRET_KEY_FILE: /run/secrets/s3_secret_key
+  CLOUDFLARE_API_TOKEN_FILE: /run/secrets/cloudflare_api_token
+  CLOUDFLARE_ZONE_ID: ${CLOUDFLARE_ZONE_ID:-}
+  PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
+
+x-app-secrets: &app-secrets
+  - database_url
+  - ip_hash_key
+  - device_hash_key
+  - anthropic_api_key
+  - s3_access_key
+  - s3_secret_key
+  - cloudflare_api_token
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "20m", max-file: "5" }
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: wfk
+      POSTGRES_DB: wfk
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets: [postgres_password]
+    # Bound parameters never reach the server log, even on error (hard constraint 1, plan 4.8).
+    command: ["postgres", "-c", "log_parameter_max_length=0", "-c", "log_parameter_max_length_on_error=0", "-c", "log_statement=none"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wfk -d wfk"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    logging: *logging
+
+  migrate:
+    image: ${IMAGE_REGISTRY:-local}/wfk-worker:${IMAGE_TAG}
+    profiles: [tools]
+    command: ["node", "--import", "tsx", "scripts/db.ts", "migrate"]
+    environment: *app-env
+    secrets: *app-secrets
+    depends_on: { postgres: { condition: service_healthy } }
+    logging: *logging
+
+  web:
+    image: ${IMAGE_REGISTRY:-local}/wfk-web:${IMAGE_TAG}
+    restart: unless-stopped
+    environment: *app-env
+    secrets: *app-secrets
+    depends_on: { postgres: { condition: service_healthy } }
+    logging: *logging
+
+  worker:
+    image: ${IMAGE_REGISTRY:-local}/wfk-worker:${IMAGE_TAG}
+    restart: unless-stopped
+    environment:
+      <<: *app-env
+      # Sweeps and imports run longer than a web request.
+      DB_STATEMENT_TIMEOUT_MS: "60000"
+      DB_MAX_CONNECTIONS: "4"
+    secrets: *app-secrets
+    depends_on: { postgres: { condition: service_healthy } }
+    logging: *logging
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?set SITE_ADDRESS}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./cloudflare-ips.caddy:/etc/caddy/cloudflare-ips.caddy:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on: [web]
+    logging: *logging
+
+  backup:
+    image: ${IMAGE_REGISTRY:-local}/wfk-backup:${IMAGE_TAG}
+    restart: unless-stopped
+    environment:
+      DATABASE_URL_FILE: /run/secrets/database_url
+      S3_ENDPOINT: ${S3_ENDPOINT:-}
+      S3_BUCKET: ${S3_BUCKET:-}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_ACCESS_KEY_FILE: /run/secrets/s3_access_key
+      S3_SECRET_KEY_FILE: /run/secrets/s3_secret_key
+      BACKUP_HEARTBEAT_URL: ${BACKUP_HEARTBEAT_URL:-}
+      BACKUP_SSE: ${BACKUP_SSE:-AES256}
+    secrets: [database_url, s3_access_key, s3_secret_key]
+    depends_on: { postgres: { condition: service_healthy } }
+    logging: *logging
+
+secrets:
+  postgres_password: { file: "${WFK_SECRETS_DIR:-/etc/wfk/secrets}/postgres_password" }
+  database_url: { file: "${WFK_SECRETS_DIR:-/etc/wfk/secrets}/database_url" }
+  ip_hash_key: { file: "${WFK_SECRETS_DIR:-/etc/wfk/secrets}/ip_hash_key" }
+  device_hash_key: { file: "${WFK_SECRETS_DIR:-/etc/wfk/secrets}/device_hash_key" }
+  anthropic_api_key: { file: "${WFK_SECRETS_DIR:-/etc/wfk/secrets}/anthropic_api_key" }
+  s3_access_key: { file: "${WFK_SECRETS_DIR:-/etc/wfk/secrets}/s3_access_key" }
+  s3_secret_key: { file: "${WFK_SECRETS_DIR:-/etc/wfk/secrets}/s3_secret_key" }
+  cloudflare_api_token: { file: "${WFK_SECRETS_DIR:-/etc/wfk/secrets}/cloudflare_api_token" }
+
+volumes:
+  pgdata:
+  caddy-data:
+  caddy-config:
