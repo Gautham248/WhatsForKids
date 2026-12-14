@@ -203,7 +203,7 @@ export const loadDemoData = (db: Db, data: Data): Promise<LoadReport> =>
     const approverId = (
       await trx
         .insertInto('app_user')
-        .values({ google_sub: 'demo-approver', email: 'approver@demo.example', name: 'Client approver (demo)', role: 'approver' })
+        .values({ google_sub: 'demo-approver', email: 'approver@demo.example', role: 'approver' })
         .returning('id')
         .executeTakeFirstOrThrow()
     ).id;

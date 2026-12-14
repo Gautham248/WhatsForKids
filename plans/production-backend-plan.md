@@ -64,7 +64,8 @@ open question Q1.
   for every product.
 - `EXPLAIN (ANALYZE, BUFFERS)` output for the snapshot query at 5,000 synthetic products is committed under
   `docs/perf/` and the load completes in 500 ms or less on the CI runner (section 4.6).
-- The load test sustains 50 concurrent guest sessions with the targets in section 11.8.
+- The load test sustains 50 concurrent guest sessions with the targets in section 11.8 (both PROVISIONAL until the
+  Schedule B1 text arrives, Q6).
 - The synthetic-data block is proven by a test that fails if the block is removed (section 4.7).
 - Each of the 9 hard constraints maps to at least one mechanism and one test (table in section 11.1).
 - Staging runs on the VPS with the synthetic catalogue loaded and the M1 acceptance script (section 11.9) passing.
@@ -1408,9 +1409,9 @@ Section 5.
 - Tool: k6 script `backend/test/load/chat.js`, run against staging (or the Compose stack on a VPS of the production
   size) with the model in simulated mode (a stub with a fixed 400 ms delay on 15% of typed turns, near the demo's
   model share of 13.4%).
-- 50 virtual users, each a session: 1 typed turn, 2 pill turns, 1 typed turn, 1 product page, 1 click-out, think time
+- 50 virtual users (PROVISIONAL, Q6), each a session: 1 typed turn, 2 pill turns, 1 typed turn, 1 product page, 1 click-out, think time
   3 to 8 s, for 10 minutes.
-- Targets until the B1 text says otherwise (open question Q6): no errors; p95 latency of `POST /api/chat/turn` at most
+- PROVISIONAL targets until the B1 text says otherwise (open question Q6): no errors; p95 latency of `POST /api/chat/turn` at most
   800 ms for rules-only turns; snapshot rebuilt at most once per version bump per process; Postgres CPU under 50%.
 - Also run once with a catalogue version bump every 60 s to measure the rebuild cost under load.
 
@@ -2000,7 +2001,7 @@ question was mine to answer. Questions that need the client stay open.
 - Load test: `backend/test/load/chat.js` (k6) follows 11.8: per session a typed turn, two pill turns, a typed turn, a
   product page and a click-out, 3 to 8 s apart; about 15% of typed turns use words only the model reads. Each virtual
   user sends its own `cf-connecting-ip`, so it runs against the web container directly (Caddy accepts Cloudflare
-  only). Thresholds: no failed request, no unexpected status, rules-only p95 at most 800 ms. "Try" pills are sent as
+  only). Thresholds: no failed request, no unexpected status, rules-only p95 at most 800 ms (PROVISIONAL, Q6). "Try" pills are sent as
   typed text, as the app does. Steps and the bump loop: `docs/runbooks/load-test.md`.
 - New setting `PARSER_MODEL_SIMULATED=1` (refused in production): a stand-in model that waits 400 ms, answers one
   fixed slot set and records zero tokens, so a long run cannot reach the spend cap.
@@ -2023,6 +2024,22 @@ question was mine to answer. Questions that need the client stay open.
 - **Not done (needs the client):** the staging deploy, the restore drill by a second person, the load test on staging,
   and the M1 acceptance run. `docs/acceptance/m1-acceptance.md` holds every 11.9 row with its staging check and the
   automated test that already covers it; three rows have no automated check yet and are marked staging only.
+
+**Decisions applied on 2026-12-14 (Phase 0 after M1; the owner's answers to Q1 to Q9 are fixed):**
+
+- Q3: already true in the code. Two `new Date()` fallbacks (`handleTurn`, core `runTurnWith`) were removed so every
+  caller passes the instant; guard tests: `rules.spec.ts` (only the now() wrappers read the clock) and
+  `test/unit/clock-reads.spec.ts`.
+- Q4: `0011` already defaults `sponsored_on` to false, so no `0019_sponsored_default_off.sql` was added (the owner
+  chose to skip it). Startup logs `sponsoredOn`; the parity test sets the flag explicitly on both sides.
+- Q5: built (finding F24).
+- Q6: 50 concurrent sessions and p95 800 ms stay PROVISIONAL until the client sends the Schedule B1 text.
+- Q7: `providers.md` records Anthropic's standard API retention as 30 days (the longer of two statements on
+  Anthropic's own pages) and lists the conflict, the processing region and zero data retention as open items A1 to
+  A3. Draft notice: `docs/legal-drafts/privacy-notice-model-provider.md`. Zero retention is not claimed anywhere.
+- New migrations: `0019_consent_withdrawal.sql` (F33), `0020_drop_app_user_name.sql` (F34).
+- PD13 built: `npm -w backend run db:dump-schema` (`--check` in CI). `docs/docs/schema.sql` is now generated; the old
+  hand-written design file is replaced, and its explanations live in `docs/docs/02-database.md` and the migrations.
 
 ### 14.2 Decisions taken by the planner (overrule any)
 
@@ -2090,3 +2107,49 @@ Found while planning. Not fixed. File references are to the current tree.
 | F32 | `ranking-cases.ts` builds its case ids from `makeSyntheticProducts(new Date())`, so the cases depend on the real clock; harmless today, but the parity test needs a fixed base (`makeRankingCases(base)`, section 5.4). | `scripts/ranking-cases.ts` line 46 |
 | F33 | `consent_record` withdrawal is an `UPDATE` of `withdrawn_at`; nothing in the schema deletes the user's child profiles when consent is withdrawn (the demo does it in code). | `schema.sql` lines 104-113, 282-289 |
 | F34 | `app_user.name` stores the Google display name; nothing in the product needs it. DPDP data minimisation suggests not storing it. | `schema.sql` line 87 |
+
+### 15.1 Findings status after M1
+
+Checked on 2026-12-14 against the code on `feat/prod-backend` (after M1 and the Phase 0 changes of that day), not
+assumed. **Fixed** names the file and the test that prove it. Run the tests with a local Postgres 16
+(`TEST_DATABASE_URL`).
+
+| # | Status | Proof (file; test) |
+| --- | --- | --- |
+| F1 | Fixed (docs) | `docs/docs/02-database.md` "Evidence rule in SQL": 11 SQL checks, 10 in the demo; `test:parity` `demo-load.spec.ts` compares the 10 shared keys for every product |
+| F2 | Fixed | `0002_vocabulary.sql` `slots_are_coded` checks value shapes, 256 bytes; `test/schema/privacy.spec.ts` "accepts every vocabulary value in every position", free-text rejection cases, "is enforced on every table that stores slots" |
+| F3 | Not applicable (by design, PD8) | Production reads the latest approved profile (`rules.spec.ts` "reads only the latest approved profile"); the demo is unchanged and parity compares a draft-profile product with the draft removed (`demo-load.spec.ts`) |
+| F4 | Fixed | `0017_rules_v2.sql` `claims_in_texts` matches field by field with the core patterns; `rules.spec.ts` "matches each field on its own", "claims_in_texts uses the patterns from packages/core/src/claims.ts verbatim" |
+| F5 | Fixed | `app_today()` (`0004`), staleness in India days (`0017`); `rules.spec.ts` "app_today is the India calendar day", "counts staleness in whole IST days"; `core/test/clock.spec.ts` |
+| F6 | Fixed | Core rules take a `Clock` (`gate.ts`), search reads the snapshot's day, `runTurnWith` now requires the instant (Phase 0); `test:parity` at +0/+10/+26 with fixed instants; `test/unit/clock-reads.spec.ts` |
+| F7 | Fixed | `0013_catalogue_state.sql` bump triggers on all 11 tables; `test/schema/catalogue-triggers.spec.ts` "a change to %s bumps it" |
+| F8 | Fixed (docs) | `02-database.md` "Planned for later milestones": schema wishlists with a random `share_code` (M3); the demo keeps its own |
+| F9 | Fixed | `0009_commercial.sql` does not create `purchase_route.sponsored`; `ops_setting.sponsored_on` default false (`0011`); `02-database.md`; `environment.spec.ts` "ops_setting.sponsored_on" |
+| F10 | Fixed | `docs/scripts/schema-check.mjs` deleted (Phase 0); all 17 of its checks are assertions in `rules.spec.ts` "publish gate", `privacy.spec.ts` and `catalogue-triggers.spec.ts` |
+| F11 | Fixed (docs) | `02-database.md` "Search": snapshot design, personalisable filter and sponsored slot in core |
+| F12 | Fixed | `core/src/csv.ts` `PRODUCT_EXPORT_HEADER` (16 columns + `status`); `02-database.md` CSV section; `test/csv/import.spec.ts` "round trip" |
+| F13 | Fixed | `core/src/csv.ts` guard covers tab and CR, import unguards; `core/test/csv.spec.ts`; `test/security/http.spec.ts` "CSV formula injection" |
+| F14 | Fixed (production) | `core/src/ssrf.ts`; `test/security/ssrf.spec.ts`. The demo's string check in `apps/demo/lib/scraper.ts` stays (demo only; no real fetch) |
+| F15 | Fixed (test) | `rules.spec.ts` "whole-row views keep up with their tables" for `product_visible`, `evidence_current`, `editorial_profile_current`, with a probe column proving it can fail (Phase 0) |
+| F16 | Left open | Editing a published product's copy to add a claim still does not re-run the gate at edit time. Parents are protected (visibility hides it, the sweep suspends it); the curator-facing error belongs to the M2 product editor (`plans/m2-plan.md`) |
+| F17 | Fixed | `0011` `chat.typed_count`, `tap_count`; `test/api/stores.spec.ts` "counts typed turns and taps on the chat and the session, from the database only" |
+| F18 | Fixed | `0011` `redirect_by_chat`, `redirect_by_product`; EXPLAIN shows both used at 50,000 rows: `docs/perf/indexes-f18-f19.txt` |
+| F19 | Fixed | `0006` `brand_authorisation_current (brand_id, expires_on)`; at 14 rows Postgres correctly prefers a scan, and uses the index when scans are off: `docs/perf/indexes-f18-f19.txt` |
+| F20 | Fixed | `0017` stored `product.asserted_claims`; `docs/perf/snapshot-5000.txt` (47 ms median at 5,102 products) |
+| F21 | Not applicable to production | Demo `/api/parse` limiter unchanged (demo only). The backend takes the client IP from `CF-Connecting-IP` behind Caddy, which admits Cloudflare only (`docker/Caddyfile`; `test/security/http.spec.ts` "Caddy") |
+| F22 | Not applicable to production | Production cards use `/img/:assetId` photos (`test/api/catalogue-routes.spec.ts`); `emoji`/`color` stay demo-only |
+| F23 | Left open | `ops_setting.pill_tap_cap` exists (`0011`) but core still uses the constant 40 (`core/src/chat.ts`), and the per-IP limit is a constant. Same values today; threading the setting through core is an M2 ops-settings task (`plans/m2-plan.md`) |
+| F24 | Fixed | Decision Q5: `core/src/csv.ts` `validateSalesRows` accepts id or `source_url`; `core/test/csv.spec.ts` "matches a product by its source_url…", `test/csv/import.spec.ts` "matches a product by its source_url (Q5)…" |
+| F25 | Fixed | `/out` appends `purchase_route.terms.click_param` when it is a plain name (`src/out/handle.ts`); `test/api/out.spec.ts` |
+| F26 | Not applicable | Branch naming in the original brief; work is on `feat/prod-backend` |
+| F27 | Fixed | `ops_setting.usd_inr_rate` (`0011`), `llmCostAt` in core, used by `src/turn/handle.ts`; `db-client.spec.ts` (default 95), `test/api/turn.spec.ts` spend pre-check |
+| F28 | Fixed | `0006` `product_status_log.reason`; the sweep writes it (`0014`); `rules.spec.ts` "…the sweep suspends it with the reason" |
+| F29 | Fixed (docs) | `02-database.md` principle 4 lists all eight slot keys and the value rules |
+| F30 | Fixed | `engines` `>=22.12` in root, `apps/demo`, `backend`; `docs/CLAUDE.md`; `test/unit/engines.spec.ts` (Phase 0) |
+| F31 | Left open | Outside this repo: dev-agent-skills still has no `scripts/session-start.sh` or `config/CLARIFY-CONFIRM-DETAIL.md`. Nothing in this repo can fix it |
+| F32 | Fixed | `apps/demo/scripts/ranking-cases.ts` `makeRankingCases(base)`; `search-parity.spec.ts` uses a fixed base |
+| F33 | Fixed | `0019_consent_withdrawal.sql`; `privacy.spec.ts` "withdrawing consent deletes every child profile of that parent, and only theirs" (Phase 0) |
+| F34 | Fixed | `0020_drop_app_user_name.sql` drops the column; the demo loader no longer writes a name; `privacy.spec.ts` "app_user stores no display name" (Phase 0) |
+
+Left open on purpose, with the reason: F16 and F23 (M2 work, above), F31 (outside the repo). F13, F14, F20, F21,
+F22, F25, F27, F28 and F32, listed in the brief as "leave alone", turned out to be fixed already or not applicable.

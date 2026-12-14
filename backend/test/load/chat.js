@@ -19,7 +19,7 @@ import { Counter, Trend } from 'k6/metrics';
 const BASE_URL = (__ENV.BASE_URL || 'http://127.0.0.1:3100').replace(/\/$/, '');
 const DURATION = __ENV.DURATION || '10m';
 
-// Rules-only turns get their own latency series: the 800 ms target is for them (model turns include the 400 ms wait).
+// Rules-only turns get their own latency series: the 800 ms target (PROVISIONAL until the Schedule B1 text, Q6) is for them (model turns include the 400 ms wait).
 const rulesTurn = new Trend('turn_rules_ms', true);
 const modelTurn = new Trend('turn_model_ms', true);
 const unexpected = new Counter('unexpected_responses');
@@ -31,7 +31,7 @@ export const options = {
   thresholds: {
     http_req_failed: ['rate==0'],
     unexpected_responses: ['count==0'],
-    turn_rules_ms: ['p(95)<=800'],
+    turn_rules_ms: ['p(95)<=800'], // PROVISIONAL (Q6): replace with the Schedule B1 figure when the client sends it
     checks: ['rate==1']
   }
 };

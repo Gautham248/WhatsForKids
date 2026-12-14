@@ -32,7 +32,7 @@ afterEach(async () => {
 
 const publish = (id: string) => `UPDATE product SET status = 'published' WHERE id = '${id}'`;
 
-describe('publish gate (ported from docs/scripts/schema-check.mjs)', () => {
+describe('publish gate (the checks of the former docs/scripts/schema-check.mjs, as assertions)', () => {
   it('blocks publishing a bare product, listing everything it lacks', async () => {
     const c = db.client;
     const brandId = await insertBrand(c);
@@ -189,6 +189,21 @@ describe('clock', () => {
     expect(rows[0]).toEqual({ before: '2099-06-01', after: '2099-06-02' });
   });
 
+  it('only the now() wrappers read the clock; every other date rule takes an instant and goes through app_today (Q3)', async () => {
+    const clock = `(now\\(\\)|current_date|current_timestamp|localtimestamp|localtime|clock_timestamp|statement_timestamp|transaction_timestamp)`;
+    const { rows: fns } = await db.client.query<{ name: string }>(
+      `SELECT p.proname AS name FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+       WHERE n.nspname = 'public' AND p.prosrc ~* $1 ORDER BY 1`,
+      [clock]
+    );
+    expect(fns.map((f) => f.name)).toEqual(['enforce_publish_gate', 'missing_evidence', 'publish_gate', 'sweep_catalogue']);
+    const { rows: views } = await db.client.query<{ name: string }>(
+      `SELECT viewname AS name FROM pg_views WHERE schemaname = 'public' AND definition ~* $1 ORDER BY 1`,
+      [clock]
+    );
+    expect(views.map((v) => v.name)).toEqual(['evidence_current', 'product_visible']);
+  });
+
   it('the wrappers give the same answers as the _at functions at the same instant', async () => {
     const c = db.client;
     const published = await seedProduct(c, { publish: true });
@@ -305,5 +320,41 @@ describe('restricted claims', () => {
       approverId
     ]);
     expect(await claimsFor(productId)).toEqual(['age_suitability', 'developmental']);
+  });
+});
+
+// Finding F15: a view written as SELECT * keeps the column list it had when it was created, so a column added to the
+// table later is silently missing from the view until a migration recreates it. These three views are meant to be
+// whole rows of their table; this fails as soon as one falls behind, telling the next migration to recreate it.
+describe('whole-row views keep up with their tables', () => {
+  const WHOLE_ROW_VIEWS = [
+    ['product_visible', 'product'],
+    ['evidence_current', 'evidence'],
+    ['editorial_profile_current', 'editorial_profile']
+  ] as const;
+  const columns = async (relation: string) =>
+    (
+      await db.client.query<{ name: string; type: string }>(
+        `SELECT column_name AS name, data_type AS type FROM information_schema.columns
+         WHERE table_schema = 'public' AND table_name = $1 ORDER BY ordinal_position`,
+        [relation]
+      )
+    ).rows;
+
+  it.each(WHOLE_ROW_VIEWS)('%s has exactly the columns of %s, in order', async (view, table) => {
+    const tableColumns = await columns(table);
+    expect(tableColumns.length).toBeGreaterThan(3);
+    expect(await columns(view)).toEqual(tableColumns);
+  });
+
+  it('the check notices a new column (so it cannot pass by accident)', async () => {
+    const c = db.client;
+    await c.query('SAVEPOINT f15');
+    await c.query('ALTER TABLE evidence ADD COLUMN f15_probe text');
+    const tableColumns = await columns('evidence');
+    const viewColumns = await columns('evidence_current');
+    await c.query('ROLLBACK TO SAVEPOINT f15');
+    expect(tableColumns.map((x) => x.name)).toContain('f15_probe');
+    expect(viewColumns.map((x) => x.name)).not.toContain('f15_probe');
   });
 });

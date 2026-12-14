@@ -50,6 +50,15 @@ describe('startup check', () => {
     expect(await bootResult(unset, 'dev')).toMatchObject({ ok: false, reason: expect.stringContaining('no deployment_env') });
   });
 
+  it('logs the sponsored switch on every start: false on a new production database (Q4)', async () => {
+    const capture = captureLogs();
+    const result = await boot('wfk-test', sourceFor(production, 'production'));
+    capture.restore();
+    if (result.ok) await result.runtime.close();
+    const ready = capture.lines.find((l) => l.ctx === 'startup' && l.event === 'ready');
+    expect(ready?.fields.sponsoredOn).toBe(false);
+  });
+
   it('refuses an invalid config before touching the database', async () => {
     const capture = captureLogs();
     const result = await boot('wfk-test', { WFK_ENV: 'production', DATABASE_URL: production.url });

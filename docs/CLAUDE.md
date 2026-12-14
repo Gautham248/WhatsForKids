@@ -16,7 +16,7 @@ deliberately plain TypeScript with no browser dependencies so it can be lifted i
 | Doc | Read it to learn |
 | --- | --- |
 | `docs/01-overview.md` | What the product is, the two lanes, the money rule, the hard constraints |
-| `docs/02-database.md` + `docs/schema.sql` | The production database design (latest), and how demo types map to tables |
+| `docs/02-database.md` + `migrations/` | The production database as built (the numbered migrations are the source of truth; `docs/schema.sql` is a generated dump of them), and how demo types map to tables |
 | `docs/03-parser.md` | How a chat message becomes slots (implemented vs target design) |
 | `docs/04-ranking-and-gate.md` | Filter/score/diversity, reason lines, evidence rule, publish gate, visibility |
 | `docs/05-scraper.md` | Adapters, fixtures, regression, refresh/diff queue, safety guards |
@@ -32,7 +32,7 @@ deliberately plain TypeScript with no browser dependencies so it can be lifted i
     npm run test:ranking # scripts/ranking-eval.ts: ranking properties on the synthetic catalogue (--compare for weights)
     npm run build        # must stay green
 
-Node >= 20. Next 16, React 19, TypeScript, plain CSS. There is no test runner other than the three `tsx` scripts.
+Node >= 22.12 (pg-boss needs it, and Vercel deprecated Node 20 for new deployments on 2026-10-01). Next 16, React 19, TypeScript, plain CSS. There is no test runner other than the three `tsx` scripts.
 
 ## Rules for working in this repo
 
@@ -48,7 +48,8 @@ Node >= 20. Next 16, React 19, TypeScript, plain CSS. There is no test runner ot
    `lib/gate.ts`). Do not render a safety, material or developmental claim without an evidence row.
 5. **Age band is curator-set, never scraped.** The scraper may *suggest* one; it must not set it.
 6. **Controlled vocabulary.** Category, interest, band and budget values come from `lib/types.ts`.
-   If you add one, update the parser dictionaries, seed data, and `docs/schema.sql` seed rows together.
+   If you add one, update the parser dictionaries, seed data, and add a new numbered migration with the seed rows
+   together (never edit an applied migration; `docs/schema.sql` is regenerated with `npm -w backend run db:dump-schema`).
 7. **Run `npm run test:logic`, `npm run test:golden` and `npm run build` after any change in `lib/`** (and
    `npm run test:ranking` after any change to ranking, the gate or the seed).
    Add a case to `scripts/smoke.ts` (or a labelled message to `scripts/golden-cases.ts`) for any new

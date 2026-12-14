@@ -15,6 +15,10 @@ export const runImportCli = async (kind: ImportKind) => {
   const { values } = parseArgs({ options: { file: { type: 'string' }, by: { type: 'string' } } });
   if (!values.file || !values.by) {
     console.error(`[import]: usage: --file <path.csv> --by <your email>`);
+    if (kind === 'sales') {
+      console.error(`[import]: sales header: date,brand_id,product_id,order_ref,amount_inr`);
+      console.error(`[import]: product_id may be our product id or the product's source_url (matched exactly)`);
+    }
     process.exit(2);
   }
   const runtime = await bootOrExit('wfk-cli');

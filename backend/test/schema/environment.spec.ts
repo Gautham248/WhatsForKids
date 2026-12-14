@@ -126,3 +126,16 @@ describe('deployment_env', () => {
     })
   );
 });
+
+// Decision Q4: the sponsored slot ships switched off. It is turned on only after a priced change under Clause 3.
+describe('ops_setting.sponsored_on', () => {
+  it('defaults to false, is NOT NULL, and the single row of a new production database is false', async () => {
+    const c = get('production').client;
+    const { rows: col } = await c.query(
+      `SELECT column_default, is_nullable FROM information_schema.columns WHERE table_name = 'ops_setting' AND column_name = 'sponsored_on'`
+    );
+    expect(col).toEqual([{ column_default: 'false', is_nullable: 'NO' }]);
+    const { rows } = await c.query('SELECT sponsored_on FROM ops_setting');
+    expect(rows).toEqual([{ sponsored_on: false }]);
+  });
+});

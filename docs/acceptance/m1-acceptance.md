@@ -56,7 +56,7 @@ first time. Rows marked **staging only** have no automated check yet.
 | B5 | No raw chat stored, provider register, deletion | `test:privacy` passes in CI; `providers.md` complete; the bucket's 30-day lifecycle rule on `backups/` is configured | `test/privacy/canary.spec.ts`; `test/unit/providers.spec.ts` | | M3 (account deletion) |
 | Ops | Synthetic test catalogue | staging has it; the production guard refuses synthetic rows | `test/schema/environment.spec.ts`; `test/api/startup.spec.ts`; `test/csv/import.spec.ts` | | — |
 | Ops | Same products every time? | `product_impression_day` filling up; the exposure query matches `exposure()` | impressions: `test/api/stores.spec.ts` "upserts impressions per product and day"; the comparison with `exposure()` is **staging only** | | M2 admin |
-| Ops | Load (B1) | [load-test.md](../runbooks/load-test.md) targets met on staging | laptop dry run only (load-test.md, "Results so far") | | — |
+| Ops | Load (B1) | [load-test.md](../runbooks/load-test.md) PROVISIONAL targets (50 sessions, p95 800 ms; Q6, until the Schedule B1 text) met on staging | laptop dry run only (load-test.md, "Results so far") | | — |
 | Ops | Restore drill | a second person runs [restore-drill.md](../runbooks/restore-drill.md) from the page alone; row in restore-log.md | `scripts/restore-drill.sh --dump` tried on a local dump (pass, and fail on a missing migration) | | — |
 | Ops | Images and stack | CI `images` job green; `compose up` on the staging server; health green through Cloudflare | not built locally (Docker Hub pulls time out on the development machine) | | — |
 

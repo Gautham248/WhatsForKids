@@ -1,0 +1,58 @@
+# EXPLAIN for findings F18 and F19 (indexes from migrations 0006 and 0011)
+# Run 2026-12-14 on Postgres 16 (local), demo catalogue (228 products, 14 brand_authorisation rows) plus 5,000
+# generated sessions and chats and 50,000 generated redirect_event rows. Synthetic data only. Script: see Phase 0 report.
+
+== F18a: redirect_event by chat (ON DELETE SET NULL when retention deletes a chat; per-chat lookup)
+                                 QUERY PLAN                                 
+----------------------------------------------------------------------------
+ Aggregate (actual rows=1 loops=1)
+   ->  Bitmap Heap Scan on redirect_event (actual rows=10 loops=1)
+         Recheck Cond: (chat_id = 'c42'::text)
+         Heap Blocks: exact=10
+         ->  Bitmap Index Scan on redirect_by_chat (actual rows=10 loops=1)
+               Index Cond: (chat_id = 'c42'::text)
+(6 rows)
+
+== F18b: redirect_event by product (one product's clicks, metrics per product)
+                                    QUERY PLAN                                     
+-----------------------------------------------------------------------------------
+ Aggregate (actual rows=1 loops=1)
+   InitPlan 1 (returns $0)
+     ->  Limit (actual rows=1 loops=1)
+           ->  Seq Scan on redirect_event redirect_event_1 (actual rows=1 loops=1)
+   ->  Bitmap Heap Scan on redirect_event (actual rows=334 loops=1)
+         Recheck Cond: (product_id = $0)
+         Heap Blocks: exact=334
+         ->  Bitmap Index Scan on redirect_by_product (actual rows=334 loops=1)
+               Index Cond: (product_id = $0)
+(9 rows)
+
+== F19: brand_authorisation (brand_id, expires_on) inside product_visible_at
+                              QUERY PLAN                               
+-----------------------------------------------------------------------
+ Seq Scan on brand_authorisation a (actual rows=1 loops=1)
+   Filter: ((expires_on >= '2026-12-01'::date) AND (brand_id = $0))
+   Rows Removed by Filter: 13
+   InitPlan 1 (returns $0)
+     ->  Limit (actual rows=1 loops=1)
+           ->  Seq Scan on brand_authorisation (actual rows=1 loops=1)
+(6 rows)
+
+== F19 with seq scans disabled (index applicable)
+SET
+                                                   QUERY PLAN                                                   
+----------------------------------------------------------------------------------------------------------------
+ Index Only Scan using brand_authorisation_current on brand_authorisation a (actual rows=0 loops=1)
+   Index Cond: ((brand_id = $0) AND (expires_on >= '2026-12-01'::date))
+   Heap Fetches: 2
+   InitPlan 1 (returns $0)
+     ->  Limit (actual rows=1 loops=1)
+           ->  Index Only Scan using brand_authorisation_current on brand_authorisation (actual rows=1 loops=1)
+                 Heap Fetches: 3
+(7 rows)
+
+ brand_authorisation_rows 
+--------------------------
+                       14
+(1 row)
+

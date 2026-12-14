@@ -6,6 +6,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runner } from 'node-pg-migrate';
+import pg from 'pg';
 import { z } from 'zod';
 
 export const BACKEND_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -81,4 +82,25 @@ export const runMigrations = async ({
     log: () => undefined
   });
   return applied.map((m) => m.name);
+};
+
+/** Refuses a database whose applied migrations differ from the files (used by db:codegen and db:dump-schema). */
+export const assertFullyMigrated = async (databaseUrl: string) => {
+  const client = new pg.Client({ connectionString: databaseUrl });
+  await client.connect();
+  try {
+    const { rows } = await client.query<{ name: string }>(`SELECT name FROM ${MIGRATIONS_TABLE} ORDER BY name`);
+    const applied = rows.map((r) => r.name);
+    const expected = migrationFiles().map((f) => f.replace(/\.sql$/, ''));
+    if (JSON.stringify(applied) !== JSON.stringify(expected)) {
+      const pending = expected.filter((m) => !applied.includes(m));
+      const unknown = applied.filter((m) => !expected.includes(m));
+      throw new Error(
+        `the database does not match the migration files (pending: ${pending.join(', ') || 'none'}; ` +
+          `not in this branch: ${unknown.join(', ') || 'none'}). Run db:migrate first.`
+      );
+    }
+  } finally {
+    await client.end();
+  }
 };

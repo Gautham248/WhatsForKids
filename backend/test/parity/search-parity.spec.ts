@@ -24,6 +24,11 @@ const T0 = '2026-12-01T06:30:00.000Z';
 const OFFSETS = [0, 10, 26];
 const instantAt = (days: number) => new Date(Date.parse(T0) + days * 86_400_000);
 const REPORT_FILE = join(BACKEND_DIR, 'parity-report.json');
+/**
+ * Decision Q4: production defaults ops_setting.sponsored_on to false, the demo to true. Parity sets the flag
+ * explicitly on both sides, so the comparison never depends on either default and the sponsored cases still run.
+ */
+const SPONSORED_ON = true;
 
 /** The demo data exactly as ranking-eval runs it: synthetic catalogue, no model, clock fixed by the test. */
 const BASE: Data = (() => {
@@ -31,6 +36,7 @@ const BASE: Data = (() => {
   d.ops.clockOffsetDays = 0;
   d.ops.llmDisabled = true;
   d.ops.parserModel = 'simulated';
+  d.ops.sponsoredOn = SPONSORED_ON;
   return d;
 })();
 const CASES: RankCase[] = makeRankingCases(new Date(T0));
@@ -57,6 +63,7 @@ beforeAll(async () => {
     idMap(BASE.evidence.filter((e) => loaded.has(e.productId)).map((e) => e.id), ID_KIND.evidence)
   ];
   demoIdOf = new Map(maps.flatMap((m) => [...m].map(([demo, uuid]) => [uuid, demo] as const)));
+  await db.updateTable('ops_setting').set({ sponsored_on: SPONSORED_ON }).execute();
   // The backend reads its settings from ops_setting; the model is off in parity runs, as in ranking-eval.
   const ops = await db.selectFrom('ops_setting').selectAll().executeTakeFirstOrThrow();
   pgSettings = {
@@ -160,6 +167,15 @@ const diff = (a: unknown, b: unknown, path: string, out: { field: string; demo: 
 describe('search parity: demo and Postgres give the same answers', () => {
   it('covers the ranking cases', () => {
     expect(CASES.length).toBeGreaterThan(40);
+  });
+
+  it('sets the sponsored switch explicitly on both sides, and the paid slot is exercised (Q4)', () => {
+    expect(BASE.ops.sponsoredOn).toBe(SPONSORED_ON);
+    expect(pgSettings.sponsoredOn).toBe(SPONSORED_ON);
+    const snap = snapshotFromData(BASE, fixedClock(instantAt(0)));
+    const ctx: TurnContext = { signedIn: false, settings: BASE.ops, childProfiles: [] };
+    const paid = CASES.filter((c) => runCase(c, snap, ctx, instantAt(0)).result?.ranked.some((r) => r.sponsored));
+    expect(paid.length).toBeGreaterThan(0);
   });
 
   it.each(OFFSETS)('every case at T0 + %i days', async (offset) => {

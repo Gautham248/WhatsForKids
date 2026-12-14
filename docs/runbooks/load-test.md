@@ -3,7 +3,7 @@
 Measures the backend against the targets in plan 11.8 with `backend/test/load/chat.js` (k6). Run it on staging, or on
 the Compose stack on a server of the production size, never against production.
 
-Targets until the B1 text says otherwise (open question Q6): no errors; p95 of `POST /api/chat/turn` at most 800 ms for
+**PROVISIONAL targets** until the client sends the Schedule B1 text (open question Q6; nothing here is a B1 number): no errors; p95 of `POST /api/chat/turn` at most 800 ms for
 rules-only turns; the catalogue snapshot rebuilt at most once per version bump per process; Postgres CPU under 50%.
 
 ## Set up
@@ -32,7 +32,7 @@ rules-only turns; the catalogue snapshot rebuilt at most once per version bump p
 k6 run -e BASE_URL=http://127.0.0.1:3100 backend/test/load/chat.js | tee load-$(date +%F).txt
 ```
 
-50 virtual users for 10 minutes (`-e VUS=` and `-e DURATION=` change them). Meanwhile watch Postgres CPU:
+50 virtual users (PROVISIONAL, Q6) for 10 minutes (`-e VUS=` and `-e DURATION=` change them). Meanwhile watch Postgres CPU:
 `docker stats wfk-<env>-postgres-1`.
 
 Then once more with a catalogue version bump every 60 seconds. This statement changes no row but fires the version
@@ -45,7 +45,7 @@ while sleep 60; do $C exec -T postgres psql -U wfk -d wfk -qc "UPDATE product SE
 Count the rebuilds afterwards: `$C logs --since 15m web | grep -c snapshot_built` should equal the number of bumps
 (plus one at start-up).
 
-k6 exits non-zero if a threshold fails (any failed request, any unexpected status, rules-only p95 over 800 ms).
+k6 exits non-zero if a threshold fails (any failed request, any unexpected status, rules-only p95 over the PROVISIONAL 800 ms).
 
 ## Afterwards
 

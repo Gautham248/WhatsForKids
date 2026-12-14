@@ -174,9 +174,11 @@ describe("formula guard and round trip", () => {
 
 describe("validateSalesRows", () => {
   const P1 = EXISTING;
+  const P1_URL = "https://shop.example.com/products/stacker?ref=1";
   const sctx = {
     brandIds: new Set([BRAND, BRAND2]),
     productBrand: new Map([[P1, BRAND]]),
+    productByUrl: new Map([[P1_URL, P1]]),
     existingOrders: new Set([`${BRAND}|OLD-1`]),
     today: "2026-12-01",
   };
@@ -204,6 +206,33 @@ describe("validateSalesRows", () => {
 
   it("rejects an order reported twice in one file", () => {
     expect(sales(row(), row()).errors.map((e) => `${e.line}:${e.code}`)).toEqual(["3:duplicate_order_ref"]);
+  });
+  // Decision Q5: product_id holds our id or the product's source_url.
+  it("matches a product by its source_url and stores our id", () => {
+    expect(sales(row({ product: P1_URL }))).toEqual({ valid: [{ line: 2, soldOn: "2026-11-30", brandId: BRAND, productId: P1, orderRef: "ORD-1", amountPaise: 129_900 }], errors: [] });
+  });
+
+  it("matches the id case-insensitively, but the URL exactly", () => {
+    expect(sales(row({ product: P1.toUpperCase() })).errors).toEqual([]);
+    expect(sales(row({ product: P1_URL.toUpperCase() })).errors.map((e) => `${e.line}:${e.column}:${e.code}`)).toEqual(["2:product_id:unknown_product"]);
+    expect(sales(row({ product: `${P1_URL}/` })).errors.map((e) => e.code)).toEqual(["unknown_product"]);
+  });
+
+  it("takes ids and URLs in the same file", () => {
+    const out = sales(row({ ref: "A" }), row({ product: P1_URL, ref: "B" }));
+    expect(out.errors).toEqual([]);
+    expect(out.valid.map((r) => `${r.line}:${r.productId}:${r.orderRef}`)).toEqual([`2:${P1}:A`, `3:${P1}:B`]);
+  });
+
+  it("reports an unknown product with its row number, and writes nothing", () => {
+    const out = sales(row({ ref: "A" }), row({ product: "https://shop.example.com/products/missing", ref: "B" }), row({ ref: "C" }));
+    expect(out.valid).toEqual([]);
+    expect(out.errors.map((e) => `${e.line}:${e.column}:${e.code}`)).toEqual(["3:product_id:unknown_product"]);
+    expect(out.errors[0]?.message).not.toContain("missing");
+  });
+
+  it("treats the same order named by id and by URL as a duplicate", () => {
+    expect(sales(row({ ref: "X" }), row({ product: P1_URL, ref: "X" })).errors.map((e) => `${e.line}:${e.code}`)).toEqual(["3:duplicate_order_ref"]);
   });
 });
 

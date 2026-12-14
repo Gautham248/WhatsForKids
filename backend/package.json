@@ -10,6 +10,7 @@
     "db:init": "tsx scripts/db.ts init",
     "db:checksums": "tsx scripts/db.ts checksums",
     "db:codegen": "tsx scripts/codegen.ts",
+    "db:dump-schema": "tsx scripts/dump-schema.ts",
     "db:load-demo": "tsx scripts/load-demo-data.ts",
     "perf:snapshot": "tsx scripts/scale-synthetic.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",

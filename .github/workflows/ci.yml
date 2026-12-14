@@ -68,6 +68,13 @@ jobs:
           npm -w backend run db:codegen
           git diff --exit-code -- backend/src/db/types.ts
 
+      - name: Generated schema dump is current (plan PD13)
+        env:
+          PG_DUMP: /usr/lib/postgresql/16/bin/pg_dump
+        run: |
+          test -x "$PG_DUMP" || { sudo apt-get update -q && sudo apt-get install -y -q postgresql-client-16; }
+          npm -w backend run db:dump-schema -- --check
+
       - name: Schema, parity, API, CSV, privacy and security suites
         run: |
           npm run test:schema

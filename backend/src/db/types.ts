@@ -71,7 +71,6 @@ export interface AppUser {
   email: string;
   google_sub: string;
   id: Generated<string>;
-  name: string | null;
   role: Generated<UserRole>;
 }
 

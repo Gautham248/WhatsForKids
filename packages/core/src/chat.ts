@@ -300,7 +300,7 @@ export function runTurn(d: Data, prev: Chat, ev: TurnEvent, now = new Date()): T
 }
 
 /** One chat turn over a catalogue snapshot. The same code serves the demo and the backend. */
-export function runTurnWith(ctx: TurnContext, snap: CatalogueSnapshot, prev: Chat, ev: TurnEvent, now = new Date()): TurnOut {
+export function runTurnWith(ctx: TurnContext, snap: CatalogueSnapshot, prev: Chat, ev: TurnEvent, now: Date): TurnOut {
   const chat: Chat = { ...prev, msgs: [...prev.msgs], shown: [...prev.shown] };
   const shownIds: string[] = [];
   const say = (m: Omit<Msg, "id" | "role">) => {

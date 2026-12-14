@@ -88,7 +88,7 @@ Deployment Protection for a team-only link.
 
 | Demo | Production |
 | --- | --- |
-| `Data` in localStorage | Postgres (see `schema.sql`); `lib/*` functions take a repository instead of `Data` |
+| `Data` in localStorage | Postgres (see `migrations/` and `02-database.md`); `lib/*` functions take a repository instead of `Data` |
 | `evidenceCurrent`, `visibility`, `publishGate` | `evidence_current`, `product_visible`, `publish_gate()` + trigger |
 | in-process cache `Map` | in-process LRU keyed `version:date:slotKey` |
 | `llmParse` simulated (Real mode optional) | real model call returning slot JSON, validated against lookup tables (built: `/api/parse` + `validateModelSlots`) |

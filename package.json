@@ -4,7 +4,7 @@
   "private": true,
   "description": "What's for Kids: the clickable demo (apps/demo), shared logic (packages/core) and the production backend (backend/).",
   "engines": {
-    "node": ">=20"
+    "node": ">=22.12"
   },
   "workspaces": [
     "apps/*",

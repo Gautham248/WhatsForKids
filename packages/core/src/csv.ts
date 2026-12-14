@@ -127,7 +127,7 @@ export const CSV_ERROR_MESSAGES: Record<CsvErrorCode, string> = {
   too_long: "longer than allowed",
   bad_boolean: "must be true, false or blank",
   bad_boost: "must be a whole number from 0 to 10",
-  unknown_product: "no product has this id",
+  unknown_product: "no product has this id or source URL",
   product_brand_mismatch: "the product does not belong to this brand",
   bad_amount: "must be a number above 0 with at most 2 decimals",
   duplicate_order_ref: "this brand already reported this order",
@@ -325,6 +325,8 @@ export type SalesCsvContext = {
   brandIds: ReadonlySet<string>;
   /** product id -> brand id */
   productBrand: ReadonlyMap<string, string>;
+  /** product source_url -> product id (decision Q5: brands may name a product by its page URL). */
+  productByUrl: ReadonlyMap<string, string>;
   /** `${brandId}|${orderRef}` already in brand_sales_report. */
   existingOrders: ReadonlySet<string>;
   today: string;
@@ -342,7 +344,9 @@ export const validateSalesRows = (text: string, ctx: SalesCsvContext): { valid: 
     if (raw.length !== file.width) return void errors.push(err(line, "", "wrong_column_count"));
     const [soldOn, brandText, productText, orderRef, amount] = raw.map((c) => unguardCell(c).trim());
     const brandId = (brandText ?? "").toLowerCase();
-    const productId = (productText ?? "").toLowerCase();
+    // Decision Q5: the product_id column holds our product id or the product's source_url, matched exactly.
+    const productRef = productText ?? "";
+    const productId = UUID.test(productRef) ? productRef.toLowerCase() : ctx.productByUrl.get(productRef) ?? productRef;
     const before = errors.length;
     const bad = (column: string, code: CsvErrorCode) => void errors.push(err(line, column, code));
     if (!isDate(soldOn ?? "", ctx.today)) bad("date", "bad_date");

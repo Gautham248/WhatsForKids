@@ -115,4 +115,21 @@ describe('brand sales import', () => {
     });
     expect(await q(`SELECT count(*)::int AS n FROM brand_sales_report WHERE order_ref = 'ORD-78'`)).toEqual([{ n: 0 }]);
   });
+  it('matches a product by its source_url (Q5), stores our id, and names unknown rows by line', async () => {
+    const p = (await q<{ id: string; brand_id: string; source_url: string }>('SELECT id, brand_id, source_url FROM product ORDER BY id LIMIT 1'))[0];
+    const head = 'date,brand_id,product_id,order_ref,amount_inr';
+    const bad = await importSalesCsv(
+      db,
+      `${head}\n2026-11-30,${p?.brand_id},${p?.source_url},URL-1,10\n2026-11-30,${p?.brand_id},https://nowhere.example/x,URL-2,10\n`,
+      T0
+    );
+    expect(bad).toEqual({ ok: false, errors: [expect.objectContaining({ line: 3, column: 'product_id', code: 'unknown_product' })] });
+    expect(await q(`SELECT count(*)::int AS n FROM brand_sales_report WHERE order_ref LIKE 'URL-%'`)).toEqual([{ n: 0 }]);
+    const ok = await importSalesCsv(db, `${head}\n2026-11-30,${p?.brand_id},${p?.source_url},URL-1,10\n2026-11-30,${p?.brand_id},${p?.id},URL-3,10\n`, T0);
+    expect(ok).toEqual({ ok: true, inserted: 2 });
+    expect(await q(`SELECT product_id FROM brand_sales_report WHERE order_ref IN ('URL-1', 'URL-3') ORDER BY order_ref`)).toEqual([
+      { product_id: p?.id },
+      { product_id: p?.id }
+    ]);
+  });
 });

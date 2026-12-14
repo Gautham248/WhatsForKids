@@ -22,7 +22,7 @@ import { replyOut, type TurnResponse } from './respond';
 const WORST_CASE_TOKENS = { in: 1_500, out: 400 };
 const paiseOf = (rupees: number) => Math.round(rupees * 100);
 
-export const handleTurn = async (req: Request, runtime: Runtime, now: Date = new Date()): Promise<Response> => {
+export const handleTurn = async (req: Request, runtime: Runtime, now: Date): Promise<Response> => {
   const { config, db } = runtime;
 
   // 1. Validate the body.

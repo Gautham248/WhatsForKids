@@ -16,6 +16,7 @@ export const boot = async (applicationName: string, source: Record<string, strin
     log.error('startup', 'config_invalid', err, { settings });
     return { ok: false, reason: 'invalid configuration' };
   }
+  let sponsoredOn: boolean | null;
   try {
     const check = await startupCheck(runtime.db, runtime.config.env);
     if (!check.ok) {
@@ -24,12 +25,16 @@ export const boot = async (applicationName: string, source: Record<string, strin
       await runtime.close();
       return check;
     }
+    // Decision Q4: the sponsored slot is off in production until a priced change turns it on; every start says
+    // which way it is, so a switch left on is visible in the logs.
+    const ops = await runtime.db.selectFrom('ops_setting').select('sponsored_on').executeTakeFirst();
+    sponsoredOn = ops?.sponsored_on ?? null;
   } catch (err) {
     log.error('startup', 'database_unreachable', err, { env: runtime.config.env });
     await runtime.close();
     return { ok: false, reason: 'the database did not answer the startup check' };
   }
-  log.info('startup', 'ready', { app: applicationName, ...redactedConfig(runtime.config) });
+  log.info('startup', 'ready', { app: applicationName, ...redactedConfig(runtime.config), sponsoredOn });
   return { ok: true, runtime };
 };
 

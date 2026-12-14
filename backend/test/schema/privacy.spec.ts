@@ -141,6 +141,61 @@ describe('child data', () => {
     expect(err.code).toBe(PG.CHECK_VIOLATION);
   });
 
+  // Finding F33: withdrawal deletes the parent's child profiles in SQL (migration 0019).
+  it('withdrawing consent deletes every child profile of that parent, and only theirs', async () => {
+    const c = db.client;
+    await c.query(`UPDATE feature_flag SET enabled = true WHERE key = 'child_profiles'`);
+    const parent = async () => {
+      const userId = await insertApprover(c);
+      const consent = await c.query<{ id: string }>(
+        `INSERT INTO consent_record (user_id, notice_version, notice_text_hash) VALUES ($1, 'test', 'test') RETURNING id`,
+        [userId]
+      );
+      const consentId = consent.rows[0]?.id;
+      for (const label of ['Child 1', 'Child 2']) {
+        await c.query(`INSERT INTO child_profile (user_id, label, age_band, consent_id) VALUES ($1, $2, '3-5', $3)`, [userId, label, consentId]);
+      }
+      await c.query(
+        `INSERT INTO child_profile_interest (child_profile_id, interest_slug)
+         SELECT id, 'dinosaurs' FROM child_profile WHERE user_id = $1`,
+        [userId]
+      );
+      return { userId, consentId };
+    };
+    const a = await parent();
+    const b = await parent();
+    await c.query('UPDATE consent_record SET withdrawn_at = now() WHERE id = $1', [a.consentId]);
+    const count = async (userId: string) =>
+      (await c.query<{ n: number }>('SELECT count(*)::int AS n FROM child_profile WHERE user_id = $1', [userId])).rows[0]?.n;
+    expect(await count(a.userId)).toBe(0);
+    expect(await count(b.userId)).toBe(2);
+    const orphans = await c.query(
+      `SELECT count(*)::int AS n FROM child_profile_interest i LEFT JOIN child_profile p ON p.id = i.child_profile_id WHERE p.id IS NULL`
+    );
+    expect(orphans.rows[0]?.n).toBe(0);
+
+    // A withdrawal is never undone, and no profile can be added on a withdrawn consent or another parent's consent.
+    expect((await rejection(c, 'UPDATE consent_record SET withdrawn_at = NULL WHERE id = $1', [a.consentId])).code).toBe(PG.RAISE_EXCEPTION);
+    const onWithdrawn = await rejection(c, `INSERT INTO child_profile (user_id, label, age_band, consent_id) VALUES ($1, 'Child 3', '3-5', $2)`, [
+      a.userId,
+      a.consentId
+    ]);
+    expect(onWithdrawn).toMatchObject({ code: PG.RAISE_EXCEPTION, message: 'a child profile needs current consent from the same parent' });
+    const otherParents = await rejection(c, `INSERT INTO child_profile (user_id, label, age_band, consent_id) VALUES ($1, 'Child 3', '3-5', $2)`, [
+      a.userId,
+      b.consentId
+    ]);
+    expect(otherParents.code).toBe(PG.RAISE_EXCEPTION);
+  });
+
+  // Finding F34: the Google display name is not stored (migration 0020).
+  it('app_user stores no display name', async () => {
+    const { rows } = await db.client.query(
+      `SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'app_user' ORDER BY 1`
+    );
+    expect(rows.map((r) => r.column_name)).toEqual(['created_at', 'deleted_at', 'email', 'google_sub', 'id', 'role']);
+  });
+
   it('nothing but child_profile_interest references child_profile', async () => {
     const { rows } = await db.client.query(
       `SELECT conrelid::regclass::text AS tbl FROM pg_constraint
