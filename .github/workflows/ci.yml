@@ -105,8 +105,8 @@ jobs:
           if-no-files-found: ignore
 
   images:
-    # Builds the three images on every push (so a broken Dockerfile fails CI); pushes them, tagged with the commit,
-    # from main only.
+    # Builds the three images on every push and pull request (so a broken Dockerfile fails CI) and runs the worker
+    # image; pushes them, tagged with the commit, from main only.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     needs: test
@@ -138,3 +138,15 @@ jobs:
           tags: ${{ steps.name.outputs.ref }}
           cache-from: type=gha,scope=${{ matrix.image }}
           cache-to: type=gha,scope=${{ matrix.image }},mode=max
+          load: ${{ matrix.image == 'worker' }}
+      - name: Run the worker image (esbuild binary, @/ imports)
+        # Building is not enough: in M1 the worker image built but could not run anything through tsx.
+        if: matrix.image == 'worker'
+        env:
+          REF: ${{ steps.name.outputs.ref }}
+        run: |
+          docker run --rm "$REF" node --import tsx scripts/db.ts checksums
+          # Loads the worker's modules through the @/ imports; with no arguments it prints its usage and exits 2.
+          set +e; out=$(docker run --rm "$REF" node --import tsx scripts/csv-import.ts 2>&1); code=$?; set -e
+          echo "$out"
+          test "$code" = 2 && grep -q "usage:" <<< "$out"

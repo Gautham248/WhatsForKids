@@ -7,7 +7,9 @@ const nextConfig: NextConfig = {
   output: 'standalone',
   outputFileTracingRoot: path.join(import.meta.dirname, '..'),
   poweredByHeader: false,
-  reactStrictMode: true
+  reactStrictMode: true,
+  // The tests import apps/demo, which is not in the web image; tsconfig.json (with tests) is checked by `typecheck`.
+  typescript: { tsconfigPath: 'tsconfig.build.json' }
 };
 
 export default nextConfig;

@@ -1,0 +1,14 @@
+{
+  "//": "Used by next build (next.config.ts typescript.tsconfigPath). The tests import apps/demo, which is not in the web image; they are type-checked by `npm run typecheck` with tsconfig.json.",
+  "extends": "./tsconfig.json",
+  "include": [
+    "next-env.d.ts",
+    "instrumentation.ts",
+    "next.config.ts",
+    "app/**/*.ts",
+    "scripts/**/*.ts",
+    "src/**/*.ts",
+    "worker/**/*.ts",
+    ".next/types/**/*.ts"
+  ]
+}

@@ -8,6 +8,8 @@ COPY apps/demo/package.json apps/demo/
 COPY backend/package.json backend/
 COPY packages/core/package.json packages/core/
 RUN npm ci --workspace backend --include-workspace-root --ignore-scripts
+# backend/tsconfig.json extends it; next build fails without it.
+COPY tsconfig.base.json ./
 COPY packages/core packages/core
 COPY backend backend
 ENV NEXT_TELEMETRY_DISABLED=1

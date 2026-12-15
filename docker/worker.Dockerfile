@@ -11,6 +11,8 @@ COPY apps/demo/package.json apps/demo/
 COPY backend/package.json backend/
 COPY packages/core/package.json packages/core/
 RUN npm ci --workspace backend --include-workspace-root --omit=dev --ignore-scripts && npm cache clean --force
+# backend/tsconfig.json extends it; tsx needs it to resolve the @/ imports.
+COPY tsconfig.base.json ./
 COPY migrations migrations
 COPY packages/core packages/core
 COPY backend backend
