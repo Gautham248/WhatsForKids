@@ -75,7 +75,9 @@ C="docker compose -f docker/compose.yml --env-file /etc/wfk/<env>.env -p wfk-<en
 ## Every deploy
 
 1. Wait for CI to pass on the commit and push its images (the `images` job, `main` only).
-2. Set `IMAGE_TAG=<new sha>` in `/etc/wfk/<env>.env`.
+2. Set `IMAGE_TAG=<new sha>` in `/etc/wfk/<env>.env`. If the release changed anything under `docker/` (for example
+   a new secret in `compose.yml`), replace the server's `docker/` folder with the release's first, and create any new
+   secret file it lists.
 3. Run:
 
    ```sh
@@ -102,12 +104,23 @@ Two roles (plans/m2-plan.md 5.1, migration `0022`):
   password with `openssl rand -base64 24 | tr -d '/+='`. `database_url` is then
   `postgres://wfk_app:<app password>@postgres:5432/wfk` and `database_url_owner` is
   `postgres://wfk:<postgres password>@postgres:5432/wfk` ([secrets.md](secrets.md)).
-- **Existing server, moving to the split** (the first deploy with `0022`): create `wfk_app` as above, write
-  `database_url_owner` with the old `database_url` contents, write the new `database_url` for `wfk_app`, then
-  `$C run --rm migrate` and `$C up -d web worker`. The migration refuses to run if `wfk_app` does not exist.
+- **Existing server, moving to the split** (the deploy of the first release with `0022`). Do it as one deploy, in
+  this order. The old release's `migrate` reads `database_url` and has no `database_url_owner`, so once
+  `database_url` names `wfk_app` it fails with `permission denied for schema public`: the new release's `docker/`
+  folder and images must be in place before `migrate` runs.
+  1. Create `wfk_app` with the `CREATE ROLE` command in step 5 of "First time on a server" (`$C` still works).
+  2. Write `database_url_owner` with the current `database_url` contents (it is the owner's URL until now), then
+     write the new `database_url` for `wfk_app`. Both files mode 600, as in [secrets.md](secrets.md).
+  3. Replace the server's `docker/` folder with the new release's, set `IMAGE_TAG` to the new sha, `$C pull`.
+  4. `$C run --rm migrate`, then `$C up -d --force-recreate web worker`.
+
+  The migration refuses to run if `wfk_app` does not exist. Check the result:
+  `$C exec -T postgres psql -U wfk -d wfk -c "SELECT usename, application_name, count(*) FROM pg_stat_activity WHERE datname = 'wfk' GROUP BY 1, 2"`
+  should show `web` and `worker` connected as `wfk_app` only.
 - **Rotate a role's password:** `$C exec -T postgres psql -U wfk -d wfk -c "ALTER ROLE wfk_app PASSWORD '<new>'"`,
-  update `database_url`, then `$C up -d --force-recreate web worker`. For `wfk`, see [secrets.md](secrets.md)
-  "Rotation".
+  update `database_url`, then `$C up -d --force-recreate web worker`. Connections already open keep working with the
+  old password, but every new connection needs the new one, so recreate straight away. For `wfk`, see
+  [secrets.md](secrets.md) "Rotation".
 - **pg-boss upgrades** run in `migrate`, never in the worker. The worker starts pg-boss with `migrate: false` and
   stops with an error if its schema is older than the library: run `$C run --rm migrate` first, as in every deploy.
   `migrate` waits for pg-boss's background index builds and fails if one fails.
