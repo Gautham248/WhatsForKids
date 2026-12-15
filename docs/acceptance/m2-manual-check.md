@@ -92,51 +92,35 @@ visible focus ring when you Tab.
 
 ## 3. Backend admin click-through (separate scratch Compose project)
 
-The dev Compose file pins `container_name: wfk-dev-postgres` and ports 5442/8333/3100, so make a
-clean copy and rename them there. Leave the repo file unchanged.
+The dev profile is used as shipped. It turns on the dev sign-in and sets `PUBLIC_ORIGIN=http://localhost:3100` for
+`web` only. Open the admin at `http://localhost:3100`, not `127.0.0.1`, or every write is refused as cross-site. To
+leave your own `wfk-dev` project and its `wfk_dev` database alone, run a clean copy under another project name. Rename
+only the Postgres container and its host port, and keep web on 3100 so the shipped origin applies:
 
 ```bash
 R=<scratch>/ui-clean; mkdir -p $R && git archive HEAD | tar -x -C $R
 sed -i '' -e 's/container_name: wfk-dev-postgres/container_name: wfk-ui-postgres/' \
-  -e 's/127.0.0.1:5442:5432/127.0.0.1:15443:5432/' -e 's/127.0.0.1:8333:8333/127.0.0.1:18340:8333/' \
-  -e 's/127.0.0.1:3100:3100/127.0.0.1:13100:3100/' $R/docker/compose.dev.yml
+  -e 's/127.0.0.1:5442:5432/127.0.0.1:15443:5432/' $R/docker/compose.dev.yml
 printf 'WFK_APP_PASSWORD=%s\n' "$(openssl rand -hex 12)" > <scratch>/ui.env && chmod 600 <scratch>/ui.env
-```
-
-The dev profile sets neither `WFK_DEV_SIGNIN` nor `PUBLIC_ORIGIN` for `web`. Without them the
-sign-in screen says Google sign-in isn't set up and every admin write is refused, so add a scratch
-override file:
-
-```yaml
-# <scratch>/ui-override.yml
-services:
-  web:
-    environment:
-      WFK_DEV_SIGNIN: "1"
-      PUBLIC_ORIGIN: http://localhost:13100
-```
-
-```bash
-dc() { docker compose -p wfk-ui --env-file <scratch>/ui.env -f $R/docker/compose.dev.yml \
-       -f <scratch>/ui-override.yml --profile dev "$@"; }
-dc up -d --wait --wait-timeout 900
+dc() { docker compose -p wfk-ui --env-file <scratch>/ui.env -f $R/docker/compose.dev.yml --profile dev "$@"; }
+dc up -d --wait --wait-timeout 900          # ports 3100 and 8333 must be free
 dc exec -T web sh -c 'cd backend && npx tsx scripts/load-demo-data.ts'     # 228 products, 172 live
 dc exec -T postgres psql -U wfk -d wfk_dev -c "INSERT INTO staff_allowlist (email_lower, role) VALUES
   ('owner@example.com','owner'),('approver@example.com','approver'),('curator@example.com','curator')"
 ```
 
-Use a new browser context (no cookies) for each person; T04 adds the sign-out route.
+Use "Sign out" (top right) between people. A copy of the old cookie must not get the board back.
 
 | Step | Do | Expect |
 |---|---|---|
-| a | `GET http://localhost:13100/api/health` | `{"ok":true,"db":"up","version":"dev"}` |
+| a | `GET http://localhost:3100/api/health` | `{"ok":true,"db":"up","version":"dev"}` |
 | b | `/admin`, sign in as `stranger@example.com` | "That email is not on the staff allowlist."; no cookie |
 | c | sign in as `curator@example.com` | board loads; cookie `__Host-wfk_staff` (Secure, HttpOnly, Lax); "Move to" offers only discovered…commercial_onboarding; no control on Published or Suspended tiles |
 | d | move a Discovered tile to Screened | tile is now under Screened |
 | e | move a Selected tile to Expert review with no reason, then with one | "Skipping stages needs a recorded reason."; then it moves, and the reason is in `product_status_log` |
-| f | new context, `approver@example.com`: publish a Commercial onboarding tile whose gate is under 11/11 | "The publish gate failed; the product was not published." plus the failing check labels; status unchanged |
+| f | "Sign out": the sign-in screen returns, the cookie is gone and a `staff.sign_out` audit row is written; then `approver@example.com`: publish a Commercial onboarding tile whose gate is under 11/11 | "The publish gate failed; the product was not published." plus the failing check labels; status unchanged |
 | f | republish a Suspended tile at Gate 11/11 (at this seed, only Suspended products pass the gate) | Published count +1 |
-| g | new context, `owner@example.com` | same board; Published tiles offer Suspended |
+| g | sign out, then `owner@example.com` | same board; Published tiles offer Suspended |
 | h | SQL below | one `product.stage` row per successful move (3), none for the refused ones, no chat text |
 | i | new context, `/admin` | "Staff sign-in", no board |
 
@@ -147,7 +131,7 @@ ORDER BY a.id;
 SELECT count(*) FROM audit_log WHERE before::text ~* 'chat|message' OR after::text ~* 'chat|message';  -- 0
 ```
 
-`staff.sign_in` rows appear too, one per successful sign-in (`{"method":"dev"}`).
+`staff.sign_in` and `staff.sign_out` rows appear too, one per successful sign-in (`{"method":"dev"}`) and sign-out.
 
 ## 4. Cleanup
 

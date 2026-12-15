@@ -103,6 +103,13 @@ services:
 
   web:
     <<: *dev-app
+    # Web only, and only in this file: the dev sign-in at /admin (plan 2.7), and the origin every admin write must
+    # come from (plan 2.4). Open the admin at http://localhost:3100, not 127.0.0.1, or writes are refused as
+    # cross-site. docker/compose.yml (staging, production) has neither, and the app refuses WFK_DEV_SIGNIN=1 there.
+    environment:
+      <<: *dev-env
+      WFK_DEV_SIGNIN: "1"
+      PUBLIC_ORIGIN: http://localhost:3100
     command: ["npm", "-w", "backend", "run", "dev", "--", "--hostname", "0.0.0.0"]
     ports: ["127.0.0.1:3100:3100"]
 
