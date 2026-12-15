@@ -1,12 +1,13 @@
 // Plan 2.3: every route under backend/app/api/admin/ calls requireStaff before anything else. The route list is read
 // from the folder, so a new route is covered by the session checks without editing this file; it must also be given its
 // lowest allowed role in MIN_ROLE below, or the test fails. The walker itself is checked against app/api too.
-// M2-T04 adds POST /api/auth/signout (and GET 405) to the cases below.
+// POST /api/auth/signout sits outside api/admin and has no role floor: the last block checks it for every role.
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { StaffRole } from '@/src/auth/require-staff';
+import { GET as signOutGet, POST as signOutPost } from '@/app/api/auth/signout/route';
+import { requireStaff, STAFF_ROLES, type StaffRole } from '@/src/auth/require-staff';
 import { STAFF_COOKIE, startStaffSession } from '@/src/auth/staff-session';
 import { loadConfig } from '@/src/config';
 import { createRuntime, setRuntime, type Runtime } from '@/src/runtime';
@@ -99,5 +100,43 @@ describe.skipIf(adminRoutes.length === 0)('every admin route refuses a request w
       const text = await handler(new Request(url, { method, headers: { origin: ORIGIN, 'content-type': 'text/plain' }, body: '{}' }), ctx);
       expect([method, text.status]).toEqual([method, 415]);
     }
+  });
+});
+
+describe('POST /api/auth/signout, for every role (plan 2.2)', () => {
+  const CTX = { params: Promise.resolve({}) };
+  const sessionFor = async (role: StaffRole) => {
+    const email = `signout-${role}@example.com`;
+    await testDb.client.query(`INSERT INTO staff_allowlist (email_lower, role) VALUES ($1, $2) ON CONFLICT (email_lower) DO UPDATE SET role = $2`, [email, role]);
+    const user = await testDb.client.query<{ id: string }>(
+      `INSERT INTO app_user (google_sub, email, role) VALUES ($1, $2, $3) ON CONFLICT (google_sub) DO UPDATE SET email = $2 RETURNING id`,
+      [`dev:${email}`, email, role]
+    );
+    return (await startStaffSession(runtime.db, user.rows[0]?.id ?? '')).token;
+  };
+  const request = (method: string, token: string | null, origin = ORIGIN) =>
+    new Request(`${ORIGIN}/api/auth/signout`, {
+      method,
+      headers: { ...(token ? { cookie: `${STAFF_COOKIE}=${token}` } : {}), ...(method === 'POST' ? { origin, 'content-type': 'application/json' } : {}) },
+      body: method === 'POST' ? '{}' : undefined
+    });
+  const status = async (token: string) => {
+    const check = await requireStaff(request('GET', token), 'curator');
+    return check.ok ? 200 : check.response.status;
+  };
+
+  it.each(STAFF_ROLES)('%s: GET is 405, another origin is 403, POST signs out and the session is refused after', async (role) => {
+    const token = await sessionFor(role);
+    expect((await signOutGet(request('GET', token), CTX)).status).toBe(405);
+    expect((await signOutPost(request('POST', token, 'https://evil.example'), CTX)).status).toBe(403);
+    expect(await status(token)).toBe(200);
+    expect((await signOutPost(request('POST', token), CTX)).status).toBe(200);
+    expect(await status(token)).toBe(401);
+  });
+
+  it('without a session: 200 and the cookie cleared', async () => {
+    const res = await signOutPost(request('POST', null), CTX);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('set-cookie')).toMatch(/^__Host-wfk_staff=; Max-Age=0;/);
   });
 });

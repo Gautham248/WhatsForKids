@@ -1,10 +1,11 @@
-// Staff auth without Google (M2-T03): the dev-only sign-in (plan 2.7), requireStaff (2.3, 2.4) and the audit helper.
-// Google sign-in and sign-out join this file in M2-T04.
+// Staff auth without Google: the dev-only sign-in (plan 2.7), requireStaff (2.3, 2.4), the audit helper (M2-T03) and
+// sign-out (2.2, taken from M2-T04). Google sign-in joins this file in M2-T04.
 
 import { createHash } from 'node:crypto';
 import { sql } from 'kysely';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { GET as devGet, POST as devPost } from '@/app/api/auth/dev/route';
+import { GET as signOutGet, POST as signOutPost } from '@/app/api/auth/signout/route';
 import { writeAudit } from '@/src/audit';
 import { requireStaff, type StaffRole } from '@/src/auth/require-staff';
 import { STAFF_COOKIE } from '@/src/auth/staff-session';
@@ -232,6 +233,98 @@ describe('requireStaff (plan 2.3, 2.4)', () => {
     const check = await requireStaff(adminRequest(token, { method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json' } }), 'curator');
     expect(check.ok ? 200 : check.response.status).toBe(403);
     expect((await requireStaff(adminRequest(token), 'curator')).ok).toBe(true);
+  });
+});
+
+describe('POST /api/auth/signout (plan 2.2)', () => {
+  const cleared = /^__Host-wfk_staff=; Max-Age=0; Path=\/; HttpOnly; Secure; SameSite=Lax$/;
+  const signOut = (token: string | null, headers: Record<string, string> = {}) =>
+    signOutPost(
+      new Request(`${ORIGIN}/api/auth/signout`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, 'content-type': 'application/json', ...(token ? { cookie: `${STAFF_COOKIE}=${token}` } : {}), ...headers },
+        body: '{}'
+      }),
+      CTX
+    );
+  const lastAudit = async () => (await q(`SELECT action, actor_id, entity, entity_id, before, after FROM audit_log ORDER BY id DESC LIMIT 1`))[0];
+
+  it('revokes the session, clears the cookie and writes one staff.sign_out audit row; the token is refused afterwards', async () => {
+    const token = await signIn('leaver@example.com', 'approver');
+    expect((await requireStaff(adminRequest(token), 'curator')).ok).toBe(true);
+    const audits = await count('audit_log');
+    const res = await signOut(token);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+    expect(res.headers.get('set-cookie')).toMatch(cleared);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    const [row] = await q<{ revoked: boolean; user_id: string }>(`SELECT revoked_at IS NOT NULL AS revoked, user_id FROM staff_session WHERE id = $1`, sessionWhere(token));
+    expect(row?.revoked).toBe(true);
+    expect(await count('audit_log')).toBe(audits + 1);
+    expect(await lastAudit()).toEqual({ action: 'staff.sign_out', actor_id: row?.user_id, entity: 'app_user', entity_id: row?.user_id, before: null, after: null });
+    const check = await requireStaff(adminRequest(token), 'curator');
+    expect(check.ok ? 200 : check.response.status).toBe(401);
+  });
+
+  it('leaves the user\'s other sessions alone', async () => {
+    const first = await signIn('twodevices@example.com', 'curator');
+    const second = await signIn('twodevices@example.com', 'curator');
+    expect((await signOut(first)).status).toBe(200);
+    expect((await requireStaff(adminRequest(second), 'curator')).ok).toBe(true);
+  });
+
+  it('with no session, a malformed cookie, an unknown token or one already revoked: 200, cookie cleared, nothing written', async () => {
+    const used = await signIn('twice@example.com', 'curator');
+    expect((await signOut(used)).status).toBe(200);
+    const before = [await count('audit_log'), await count('staff_session')];
+    const revokedAt = await q(`SELECT revoked_at FROM staff_session WHERE id = $1`, sessionWhere(used));
+    for (const token of [null, 'short', 'x'.repeat(43), used]) {
+      const res = await signOut(token);
+      expect([token, res.status]).toEqual([token, 200]);
+      expect(res.headers.get('set-cookie')).toMatch(cleared);
+    }
+    expect([await count('audit_log'), await count('staff_session')]).toEqual(before);
+    expect(await q(`SELECT revoked_at FROM staff_session WHERE id = $1`, sessionWhere(used))).toEqual(revokedAt);
+  });
+
+  it('refuses another origin, no Origin and a non-JSON body before touching the session', async () => {
+    const token = await signIn('stays@example.com', 'curator');
+    const audits = await count('audit_log');
+    const noOrigin = await signOutPost(
+      new Request(`${ORIGIN}/api/auth/signout`, { method: 'POST', headers: { 'content-type': 'application/json', cookie: `${STAFF_COOKIE}=${token}` }, body: '{}' }),
+      CTX
+    );
+    for (const [res, status] of [
+      [await signOut(token, { origin: 'https://evil.example' }), 403],
+      [noOrigin, 403],
+      [await signOut(token, { 'content-type': 'text/plain' }), 415]
+    ] as const) {
+      expect(res.status).toBe(status);
+      expect(res.headers.get('set-cookie')).toBeNull();
+    }
+    expect(await count('audit_log')).toBe(audits);
+    expect((await requireStaff(adminRequest(token), 'curator')).ok).toBe(true);
+  });
+
+  it('GET is 405 and signs nobody out', async () => {
+    const token = await signIn('getter@example.com', 'curator');
+    const res = await signOutGet(new Request(`${ORIGIN}/api/auth/signout`, { headers: { cookie: `${STAFF_COOKIE}=${token}` } }), CTX);
+    expect(res.status).toBe(405);
+    expect(res.headers.get('allow')).toBe('POST');
+    expect(res.headers.get('set-cookie')).toBeNull();
+    expect((await requireStaff(adminRequest(token), 'curator')).ok).toBe(true);
+  });
+
+  it('is served in staging and production too (unlike /api/auth/dev)', async () => {
+    const token = await signIn('prodleaver@example.com', 'curator');
+    for (const env of ['staging', 'production']) {
+      useConfig(configFor({ WFK_ENV: env, PUBLIC_ORIGIN: ORIGIN, ...KEYS }));
+      expect([env, (await signOut(null)).status]).toEqual([env, 200]);
+    }
+    expect((await signOut(token)).status).toBe(200);
+    useConfig(devOn());
+    const check = await requireStaff(adminRequest(token), 'curator');
+    expect(check.ok ? 200 : check.response.status).toBe(401);
   });
 });
 

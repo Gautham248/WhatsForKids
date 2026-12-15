@@ -6,6 +6,7 @@ import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { getRuntime } from '@/src/runtime';
 import { DevSignIn } from './dev-sign-in';
+import { SignOut } from './sign-out';
 import { pageStaff } from './staff';
 
 export const dynamic = 'force-dynamic';
@@ -37,6 +38,7 @@ const AdminLayout = async ({ children }: { children: ReactNode }) => {
         <span className="muted small">
           {staff.email} · {staff.role}
         </span>
+        <SignOut />
       </div>
       {children}
     </div>
