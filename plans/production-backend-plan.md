@@ -1193,7 +1193,7 @@ Order and dependencies. Each milestone also gets its own plan file before it sta
 - Consent: `consent_record` with `notice_version`, `notice_text_hash`, `verification_method`. The only method built
   is `declaration`, a placeholder. **A tick box is not verifiable parental consent**; the UI and docs must say the
   verification standard is pending. Withdrawal deletes all of the user's child profiles in the same transaction
-  (the schema has no mechanism for this today; finding F38).
+  (finding F33; fixed by `0019_consent_withdrawal.sql`).
 - Child profiles: behind `feature_flag.child_profiles`, **off in production** until the client confirms the
   verification standard in writing. The DB trigger from `0010` rejects inserts while the flag is off. Only `Child N`
   label, age band and interests.
