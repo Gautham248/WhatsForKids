@@ -2,6 +2,7 @@
 // no line. Every test runs in a transaction that is rolled back.
 
 import { DEVELOPMENTAL_PATTERN, SAFETY_PATTERN, toPostgresPattern } from '@wfk/core/claims';
+import type pg from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   AT0,
@@ -14,7 +15,7 @@ import {
   visibleIds,
   type GateKey
 } from '../helpers/fixtures';
-import { createTestDb, PG, rejection, type TestDb } from '../helpers/test-db';
+import { createTestDb, PG, rejection, withOwner, type TestDb } from '../helpers/test-db';
 
 let db: TestDb;
 beforeAll(async () => {
@@ -332,9 +333,9 @@ describe('whole-row views keep up with their tables', () => {
     ['evidence_current', 'evidence'],
     ['editorial_profile_current', 'editorial_profile']
   ] as const;
-  const columns = async (relation: string) =>
+  const columns = async (relation: string, c: pg.Client = db.client) =>
     (
-      await db.client.query<{ name: string; type: string }>(
+      await c.query<{ name: string; type: string }>(
         `SELECT column_name AS name, data_type AS type FROM information_schema.columns
          WHERE table_schema = 'public' AND table_name = $1 ORDER BY ordinal_position`,
         [relation]
@@ -347,14 +348,17 @@ describe('whole-row views keep up with their tables', () => {
     expect(await columns(view)).toEqual(tableColumns);
   });
 
-  it('the check notices a new column (so it cannot pass by accident)', async () => {
-    const c = db.client;
-    await c.query('SAVEPOINT f15');
-    await c.query('ALTER TABLE evidence ADD COLUMN f15_probe text');
-    const tableColumns = await columns('evidence');
-    const viewColumns = await columns('evidence_current');
-    await c.query('ROLLBACK TO SAVEPOINT f15');
-    expect(tableColumns.map((x) => x.name)).toContain('f15_probe');
-    expect(viewColumns.map((x) => x.name)).not.toContain('f15_probe');
-  });
+  // ALTER TABLE needs the migration user; the app role owns no table (0022).
+  it('the check notices a new column (so it cannot pass by accident)', () =>
+    withOwner(
+      db,
+      async (c) => {
+        await c.query('ALTER TABLE evidence ADD COLUMN f15_probe text');
+        const tableColumns = await columns('evidence', c);
+        const viewColumns = await columns('evidence_current', c);
+        expect(tableColumns.map((x) => x.name)).toContain('f15_probe');
+        expect(viewColumns.map((x) => x.name)).not.toContain('f15_probe');
+      },
+      { rollback: true }
+    ));
 });

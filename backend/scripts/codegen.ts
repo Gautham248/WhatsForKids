@@ -4,7 +4,8 @@
 //   npm -w backend run db:codegen               regenerate src/db/types.ts
 //   npm -w backend run db:codegen -- --check    fail if src/db/types.ts differs from the database (CI)
 //
-// Options live in backend/.kysely-codegenrc.json. DATABASE_URL comes from the environment or backend/.env.
+// Options live in backend/.kysely-codegenrc.json. DATABASE_URL_OWNER (else DATABASE_URL) comes from the environment or backend/.env:
+// the owner sees every table, the app role only those granted to it.
 
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -18,8 +19,8 @@ const envSchema = z.object({
 
 const main = async () => {
   const envFile = join(BACKEND_DIR, '.env');
-  if (!process.env.DATABASE_URL && existsSync(envFile)) process.loadEnvFile(envFile);
-  const { DATABASE_URL } = envSchema.parse(process.env);
+  if (!process.env.DATABASE_URL_OWNER && !process.env.DATABASE_URL && existsSync(envFile)) process.loadEnvFile(envFile);
+  const { DATABASE_URL } = envSchema.parse({ ...process.env, DATABASE_URL: process.env.DATABASE_URL_OWNER ?? process.env.DATABASE_URL });
   await assertFullyMigrated(DATABASE_URL);
   const check = process.argv.includes('--check');
   const result = spawnSync('kysely-codegen', ['--url', DATABASE_URL, ...(check ? ['--verify'] : [])], {

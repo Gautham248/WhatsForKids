@@ -10,7 +10,8 @@ An empty file means "not used". Compose needs every file below to exist.
 | File | Used by | How to make it |
 | --- | --- | --- |
 | `postgres_password` | Postgres, at first start only | `openssl rand -hex 24` |
-| `database_url` | web, worker, migrate, backup | `postgres://wfk:<postgres_password>@postgres:5432/wfk` |
+| `database_url` | web, worker, migrate | `postgres://wfk_app:<app password>@postgres:5432/wfk` (the app role; [deploy.md](deploy.md) "Database roles") |
+| `database_url_owner` | migrate, backup | `postgres://wfk:<postgres_password>@postgres:5432/wfk` (the owner) |
 | `ip_hash_key` | web | `openssl rand -hex 32` (at least 32 characters; the dev key is refused) |
 | `device_hash_key` | web | `openssl rand -hex 32`, different from `ip_hash_key` |
 | `anthropic_api_key` | web | from the client's Anthropic console; empty until the model is switched on |
@@ -34,7 +35,8 @@ Rotate a secret when someone with access leaves, when it may have leaked, and ot
 - **Database password.** `postgres_password` only seeds an empty data volume, so changing the file does nothing to a
   running database. Instead: `$C exec postgres psql -U wfk -d wfk -c "ALTER ROLE wfk PASSWORD '<new>'"` (run it
   interactively, not from a script that is logged), then write the new value into both `postgres_password` and
-  `database_url`, and recreate web, worker and backup.
+  `database_url_owner`, and recreate backup (migrate reads it on its next run). For `wfk_app` see
+  [deploy.md](deploy.md) "Database roles".
 - **`ip_hash_key`.** Used for the per-address limit, which lives in memory: rotating it only resets those counters.
 - **`device_hash_key`.** Guest daily caps are counted per hashed device. After rotation every device counts as new for
   the rest of the day. Rotate after the evening peak.

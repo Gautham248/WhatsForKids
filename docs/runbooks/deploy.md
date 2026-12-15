@@ -47,15 +47,19 @@ C="docker compose -f docker/compose.yml --env-file /etc/wfk/<env>.env -p wfk-<en
    `certificate obtained successfully` in `$C logs caddy`. Then switch the mode to **Full (strict)** and turn
    Always Use HTTPS on. (Not yet tried on the real zone: confirm on the first staging deploy and correct this step if
    Cloudflare behaves differently.)
-5. **Database.** Pull, start Postgres, and create the schema with the environment fixed in the database:
+5. **Database.** Pull, start Postgres, create the app role (see "Database roles" below), and create the schema with
+   the environment fixed in the database:
 
    ```sh
    $C pull
    $C up -d postgres
+   $C exec -T postgres psql -U wfk -d wfk -v ON_ERROR_STOP=1 \
+     -c "CREATE ROLE wfk_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT PASSWORD '<app password>'"
    $C run --rm migrate node --import tsx scripts/db.ts init --env <env>
    ```
 
-   `init` refuses to change the environment of a database that already has one.
+   `init` refuses to change the environment of a database that already has one. It also installs pg-boss's schema
+   and creates the worker's queues as the owner, and grants `wfk_app` its runtime rights.
 6. **Start everything:** `$C up -d`. Then check:
 
    ```sh
@@ -76,13 +80,40 @@ C="docker compose -f docker/compose.yml --env-file /etc/wfk/<env>.env -p wfk-<en
 
    ```sh
    $C pull
-   $C run --rm migrate        # applies new migrations; refuses if an applied migration's file changed
+   $C run --rm migrate        # applies new migrations; refuses if an applied migration's file changed;
+                              # upgrades pg-boss's schema if the new image has a newer pg-boss (see below)
    $C up -d web worker
    ```
 
 4. Check `/api/health` shows the new version and `$C logs --since 5m web worker` shows no `"level":"error"` lines.
 
 Migrations only ever add (plan 4.1), so the old images keep working on the migrated schema while the new ones start.
+
+## Database roles
+
+Two roles (plans/m2-plan.md 5.1, migration `0022`):
+
+| Role | Secret file | Used by | Can |
+| --- | --- | --- | --- |
+| `wfk` (the `POSTGRES_USER` of the Postgres container, the owner) | `database_url_owner` | `migrate`, `backup` only | Everything: owns every table, function and trigger |
+| `wfk_app` | `database_url` | `web`, `worker` | Read and write the tables granted to it; `SELECT` and `INSERT` only on `audit_log`; no DDL; cannot drop or disable a trigger |
+
+- **Create `wfk_app`** once per server, before the first `init` (step 5 of "First time on a server"). Generate the
+  password with `openssl rand -base64 24 | tr -d '/+='`. `database_url` is then
+  `postgres://wfk_app:<app password>@postgres:5432/wfk` and `database_url_owner` is
+  `postgres://wfk:<postgres password>@postgres:5432/wfk` ([secrets.md](secrets.md)).
+- **Existing server, moving to the split** (the first deploy with `0022`): create `wfk_app` as above, write
+  `database_url_owner` with the old `database_url` contents, write the new `database_url` for `wfk_app`, then
+  `$C run --rm migrate` and `$C up -d web worker`. The migration refuses to run if `wfk_app` does not exist.
+- **Rotate a role's password:** `$C exec -T postgres psql -U wfk -d wfk -c "ALTER ROLE wfk_app PASSWORD '<new>'"`,
+  update `database_url`, then `$C up -d --force-recreate web worker`. For `wfk`, see [secrets.md](secrets.md)
+  "Rotation".
+- **pg-boss upgrades** run in `migrate`, never in the worker. The worker starts pg-boss with `migrate: false` and
+  stops with an error if its schema is older than the library: run `$C run --rm migrate` first, as in every deploy.
+  `migrate` waits for pg-boss's background index builds and fails if one fails.
+- **A new table** gets no app rights by default. Its migration grants them, and `staff.spec.ts` fails until it does.
+- Known limit: the owner is also the Postgres superuser of this container. Running migrations as a separate
+  non-superuser owner is a later hardening step, not part of M2.
 
 ## Rollback
 

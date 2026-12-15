@@ -4,7 +4,7 @@
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { insertBrand } from '../helpers/fixtures';
-import { createTestDb, PG, rejection, type Env, type TestDb } from '../helpers/test-db';
+import { createTestDb, PG, rejection, withOwner, type Env, type TestDb } from '../helpers/test-db';
 
 const dbs: Partial<Record<Env | 'unnamed', TestDb>> = {};
 beforeAll(async () => {
@@ -94,36 +94,46 @@ describe.each(['ci', 'staging'] as const)('synthetic guard in a %s database', (k
 });
 
 describe('deployment_env', () => {
+  // The triggers below are the last guard; the app role cannot even reach them (0022 grants it SELECT only), so
+  // they are exercised as the migration user, which db:init uses to name the environment.
+  it.each(['INSERT INTO deployment_env (env) VALUES (\'dev\')', `UPDATE deployment_env SET env = 'dev'`, 'DELETE FROM deployment_env', 'TRUNCATE deployment_env'])(
+    'is read-only for the app role: %s',
+    (sql) =>
+      inTx(get('ci'), async ({ client: c }) => {
+        expect((await rejection(c, sql)).code).toBe(PG.INSUFFICIENT_PRIVILEGE);
+      })
+  );
+
   it.each(['production', 'ci'] as const)('cannot be changed in a %s database', (key) =>
-    inTx(get(key), async ({ client: c }) => {
+    withOwner(get(key), async (c) => {
       const err = await rejection(c, `UPDATE deployment_env SET env = 'dev'`);
       expect(err.message).toContain('deployment_env cannot be changed');
-    })
+    }, { rollback: true })
   );
 
   it('cannot be deleted or truncated in production', () =>
-    inTx(get('production'), async ({ client: c }) => {
+    withOwner(get('production'), async (c) => {
       for (const sql of ['DELETE FROM deployment_env', 'TRUNCATE deployment_env']) {
         const err = await rejection(c, sql);
         expect(err.message).toContain('cannot be removed from a production database');
       }
-    })
+    }, { rollback: true })
   );
 
   it('can be removed outside production (so a dev database can be rebuilt)', () =>
-    inTx(get('ci'), async ({ client: c }) => {
+    withOwner(get('ci'), async (c) => {
       await c.query('DELETE FROM deployment_env');
       const { rows } = await c.query('SELECT count(*)::int AS n FROM deployment_env');
       expect(rows[0]?.n).toBe(0);
-    })
+    }, { rollback: true })
   );
 
   it('holds a single row with a known environment name', () =>
-    inTx(get('unnamed'), async ({ client: c }) => {
+    withOwner(get('unnamed'), async (c) => {
       expect((await rejection(c, `INSERT INTO deployment_env (env) VALUES ('prod')`)).code).toBe(PG.CHECK_VIOLATION);
       await c.query(`INSERT INTO deployment_env (env) VALUES ('dev')`);
       expect((await rejection(c, `INSERT INTO deployment_env (env) VALUES ('ci')`)).code).toBe(PG.UNIQUE_VIOLATION);
-    })
+    }, { rollback: true })
   );
 });
 

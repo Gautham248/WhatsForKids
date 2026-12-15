@@ -2,7 +2,8 @@
 // template that every test file copies. Teardown drops every wfk_test_ database again.
 
 import { runMigrations } from '../../src/db/migrations';
-import { dropDatabase, serverUrl, TEMPLATE_DB, TEST_DB_PREFIX, withServer } from './test-db';
+import { installPgBoss } from '../../src/db/pgboss-install';
+import { dropDatabase, ensureAppRole, serverUrl, TEMPLATE_DB, TEST_DB_PREFIX, withServer } from './test-db';
 
 const dropAllTestDatabases = () =>
   withServer(async (c) => {
@@ -15,9 +16,12 @@ const dropAllTestDatabases = () =>
 
 export const setup = async () => {
   await dropAllTestDatabases();
+  await ensureAppRole();
   await withServer((c) => c.query(`CREATE DATABASE "${TEMPLATE_DB}"`));
-  // The template has no deployment_env row: each test file names its own environment.
+  // The template has no deployment_env row: each test file names its own environment. It is migrated, and pg-boss
+  // installed, as the migration user, the same way db:migrate does it (plans/m2-plan.md 5.1).
   await runMigrations({ databaseUrl: serverUrl(TEMPLATE_DB), direction: 'up', count: Infinity });
+  await installPgBoss(serverUrl(TEMPLATE_DB));
 };
 
 export const teardown = async () => {

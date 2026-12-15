@@ -5,6 +5,8 @@
 # The env file holds non-secret settings only (WFK_ENV, IMAGE_REGISTRY e.g. ghcr.io/<owner>, IMAGE_TAG = the commit
 # sha CI pushed, SITE_ADDRESS, S3_ENDPOINT, ...). Secrets are files
 # in WFK_SECRETS_DIR (default /etc/wfk/secrets, mode 600), mounted as Docker secrets and read through <NAME>_FILE.
+# Two database URLs (plans/m2-plan.md 5.1): database_url connects as wfk_app (web, worker); database_url_owner as the
+# migration user, which owns the schema, and is mounted only into migrate and backup.
 # Only Caddy publishes ports. Postgres is reachable from the other containers only.
 
 x-app-env: &app-env
@@ -62,8 +64,10 @@ services:
     image: ${IMAGE_REGISTRY:-local}/wfk-worker:${IMAGE_TAG}
     profiles: [tools]
     command: ["node", "--import", "tsx", "scripts/db.ts", "migrate"]
-    environment: *app-env
-    secrets: *app-secrets
+    environment:
+      <<: *app-env
+      DATABASE_URL_OWNER_FILE: /run/secrets/database_url_owner
+    secrets: [database_url, database_url_owner, ip_hash_key, device_hash_key, anthropic_api_key, s3_access_key, s3_secret_key, cloudflare_api_token]
     depends_on: { postgres: { condition: service_healthy } }
     logging: *logging
 
@@ -105,7 +109,8 @@ services:
     image: ${IMAGE_REGISTRY:-local}/wfk-backup:${IMAGE_TAG}
     restart: unless-stopped
     environment:
-      DATABASE_URL_FILE: /run/secrets/database_url
+      # The owner sees every table; as wfk_app a table without an app grant would break the nightly dump.
+      DATABASE_URL_FILE: /run/secrets/database_url_owner
       S3_ENDPOINT: ${S3_ENDPOINT:-}
       S3_BUCKET: ${S3_BUCKET:-}
       S3_REGION: ${S3_REGION:-us-east-1}
@@ -113,13 +118,14 @@ services:
       S3_SECRET_KEY_FILE: /run/secrets/s3_secret_key
       BACKUP_HEARTBEAT_URL: ${BACKUP_HEARTBEAT_URL:-}
       BACKUP_SSE: ${BACKUP_SSE:-AES256}
-    secrets: [database_url, s3_access_key, s3_secret_key]
+    secrets: [database_url_owner, s3_access_key, s3_secret_key]
     depends_on: { postgres: { condition: service_healthy } }
     logging: *logging
 
 secrets:
   postgres_password: { file: "${WFK_SECRETS_DIR:-/etc/wfk/secrets}/postgres_password" }
   database_url: { file: "${WFK_SECRETS_DIR:-/etc/wfk/secrets}/database_url" }
+  database_url_owner: { file: "${WFK_SECRETS_DIR:-/etc/wfk/secrets}/database_url_owner" }
   ip_hash_key: { file: "${WFK_SECRETS_DIR:-/etc/wfk/secrets}/ip_hash_key" }
   device_hash_key: { file: "${WFK_SECRETS_DIR:-/etc/wfk/secrets}/device_hash_key" }
   anthropic_api_key: { file: "${WFK_SECRETS_DIR:-/etc/wfk/secrets}/anthropic_api_key" }

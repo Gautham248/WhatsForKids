@@ -42,7 +42,8 @@ const schemaOf = async (c: pg.Client) => {
 
 let db: TestDb;
 beforeAll(async () => {
-  db = await createTestDb({ empty: true });
+  // Migrating up and down is DDL: the migration user's job, never the app role's (0022).
+  db = await createTestDb({ empty: true, as: 'owner' });
 });
 afterAll(async () => {
   await db.drop();

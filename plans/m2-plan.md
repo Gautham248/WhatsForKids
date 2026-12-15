@@ -264,7 +264,8 @@ Schema tests (`staff.spec.ts`), run as the app role:
   characters; and when the actor is another owner.
 - An owner override with a valid row in the same transaction succeeds, and exactly one `audit_log` row exists for
   it.
-- An approver who writes an `approval.override` row for their own work is still refused.
+- An approver who writes an `approval.override` row for their own work is still refused, and so is a curator who
+  writes one and tries to approve (the curator is refused at step 1 and again at step 3).
 - Approval by a different approver succeeds without any override row.
 
 ### 3.5 Small fixes carried into the CSV screen
@@ -312,7 +313,9 @@ Schema tests (`staff.spec.ts`), run as the app role:
 ### 4.2 Download
 
 - Evidence and authorisation letters are never public. Staff open them through `/files/:assetId`. The route checks
-  the staff session and **streams the object through the backend** with these headers:
+  the staff session and **streams the object through the backend, never buffered**: the storage read's
+  `ReadableStream` goes straight into the `Response`, with no `arrayBuffer()`, `Buffer.concat` or temporary file.
+  The headers are:
   `Content-Type` (the type found from the content at upload, never the file name), `Content-Disposition:
   attachment; filename="<kind>-<assetId>.<ext>"` (no file name chosen by a user), `X-Content-Type-Options: nosniff`,
   `Cache-Control: private, no-store` and `Content-Security-Policy: sandbox; default-src 'none'`. Every download
@@ -351,30 +354,34 @@ asset.storage_key` stating that documents are served only through `/files/:asset
 
 | Role | Used by | Can | Cannot |
 | --- | --- | --- | --- |
-| `wfk_owner` | `db:migrate` (the `migrate` Compose service) and the `staff:add` command, never the running app | Own every table, function and trigger; run DDL | Log in from the web or worker containers (its secret is mounted only into `migrate`) |
-| `wfk_app` | web and worker | `SELECT`, `INSERT`, `UPDATE`, `DELETE` on app tables, as granted per table; `USAGE` on sequences; `EXECUTE` on the rule functions | Any DDL; `ALTER TABLE ... DISABLE TRIGGER` or `DROP TRIGGER` (they need table ownership); `UPDATE`, `DELETE` or `TRUNCATE` on `audit_log` (no grant, besides the trigger); `TRUNCATE` on anything |
+| The migration user (`wfk`, which already owns the schema; decided at T01b) | `db:migrate`, `db:init`, codegen, the schema dump, the backup, and `staff:add`; never the running app | Own every table, function and trigger; run DDL | Be reached from web or worker (its secret, `database_url_owner`, is mounted only into `migrate` and `backup`) |
+| `wfk_app` | web, worker, CLI jobs, every test suite | `SELECT`, `INSERT`, `UPDATE`, `DELETE` on app tables as granted per table; `SELECT` on views, vocabulary, `deployment_env` and `pgmigrations`; `USAGE` on sequences; DML on pg-boss tables | Any DDL; drop or disable a trigger (needs ownership); `UPDATE`, `DELETE` or `TRUNCATE` on `audit_log`; `TRUNCATE` on anything; `CREATE` in `public` or `pgboss` |
 
-- `audit_log` gets `INSERT` and `SELECT` only. `pgmigrations` (node-pg-migrate's table) gets `SELECT` only, so
-  the app's startup check can still see that migrations are complete.
-- New tables get their grants in the migration that creates them. `0021` also sets `ALTER DEFAULT PRIVILEGES` for
-  `wfk_owner`, and a schema test fails if any table has no explicit grant decision (a list in the test: granted,
-  read-only or none).
-- **pg-boss:** today the worker creates and upgrades the `pgboss` schema when it starts (`new PgBoss(...)` in
-  `backend/worker/index.ts`, and in `backend/scripts/import-cli.ts`), which needs `CREATE`. After the split, the
-  `migrate` step installs and upgrades the pg-boss schema as `wfk_owner`, and the worker and CLI start pg-boss with
-  `migrate: false` as `wfk_app`, with DML grants on the `pgboss` tables. A pg-boss version bump becomes a migrate
-  step; the deploy runbook says so.
-- **Secrets:** `database_url` (app) stays; a new `database_url_owner` secret file is mounted only into `migrate`.
-  The deploy runbook gains "create the two roles" (once per environment, as the Postgres superuser) and "rotate a
-  role password".
-- **Tests:** the test database template is migrated as `wfk_owner`, and the API, privacy and security suites
-  connect as `wfk_app`, so a missing grant fails in CI and not in staging. `staff.spec.ts` checks as `wfk_app`
-  that `DROP TRIGGER`, `ALTER TABLE audit_log DISABLE TRIGGER ALL`, `UPDATE`, `DELETE` and `TRUNCATE` on
-  `audit_log`, and `CREATE TABLE` are all refused.
-- **Schema dump:** `db:dump-schema` already uses `--no-privileges`, so `docs/docs/schema.sql` is unchanged by
-  grants. The grants are checked by the schema test instead.
+- Built in T01b as migration `0022_roles.sql`. The owner is the existing migration user, not a new `wfk_owner`
+  role, so no ownership has to be moved. `wfk_app` is created once per server by the superuser
+  (`docs/runbooks/deploy.md`, "Database roles"); `0022` only grants, and stops if the role is missing.
+- **No automatic table grants** (decided at T01b): default privileges give new sequences `USAGE` only. Each new table's
+  migration grants what the app needs, and `staff.spec.ts` fails on any table or view without a recorded decision.
+- **pg-boss** (checked in 12.41): `createQueue` does DDL only for partitioned queues (ours are not); queue-stats
+  partitions and `TRUNCATE` are used only by options and calls we do not use; background index builds after an
+  upgrade run only with `migrate: true`. So `db:migrate` installs or upgrades pg-boss, creates the five queues and waits
+  for index builds, as the owner (`backend/src/db/pgboss-install.ts`); the worker and the CLI start pg-boss with
+  `migrate: false` as `wfk_app`.
+- **Secrets:** `database_url` (now `wfk_app`) for web and worker; `database_url_owner` for migrate and backup. The
+  backup uses the owner so that a table without an app grant cannot break the nightly dump.
+- **Known gap until T14: dev Compose still uses owner credentials.** In `docker/compose.dev.yml` the `--profile dev`
+  web and worker containers connect as `wfk` (the owner), because that file holds committed dev credentials and the
+  `wfk_app` password is kept only in each developer's uncommitted `backend/.env`. Tests, CI and staging and production
+  Compose already use `wfk_app`. **T14 must switch dev Compose to `wfk_app`** (reading the URL from the developer's
+  `.env`, not a committed password), add a migrate step that installs pg-boss as the owner, and check that
+  `--profile dev` starts with the worker on `migrate: false`.
+- **Tests:** templates are migrated as the owner; every suite connects as `wfk_app`. Steps that need the owner (DDL,
+  disabling a trigger to simulate a bypass, writing `deployment_env`, migrating up and down) use a separate owner
+  connection named in the test.
+- **Schema dump:** `db:dump-schema` uses `--no-privileges`, so grants do not appear in `docs/docs/schema.sql`; the
+  schema test checks them instead. Codegen is limited to the `public` schema.
 - **Still M4:** the scraper's own role with column grants. The pattern built here is reused.
-- **Cost:** T01 was M. The role split is a separate task, T01b, size M (about 4 days): the grants migration and
+- **Cost (estimate before building):** T01 was M. The role split is a separate task, T01b, size M (about 4 days): the grants migration and
   default privileges, moving pg-boss installation into migrate, the second secret and Compose wiring, the test
   harness running as two roles, and runbook steps. Together T01 and T01b are about 8 days, at the top of L rather
   than M. They are split so the audit trigger and `staff_session` (T01) do not wait for the role work.
@@ -428,7 +435,7 @@ asset.storage_key` stating that documents are served only through `/files/:asset
 | `test:api` | `auth.spec.ts` | Full sign-in against a fake Google (local key pair and JWKS): wrong state, wrong nonce, wrong audience, expired token, unverified email, not on the allowlist, role change at next request, revoke, idle and absolute expiry; `/api/auth/dev` returns 404 with no cookie and no session under `WFK_ENV` staging and production (section 2.7) |
 | `test:api` | `admin-roles.spec.ts` | Every route under `backend/app/api/admin/`, plus `POST /api/auth/signout`, refuses no session, the wrong role, a foreign `Origin` and a non-JSON body (the route list is read from the folder, so a new route is covered automatically); `GET /api/auth/signout` returns 405 and leaves the session alive |
 | `test:api` | `admin-catalogue.spec.ts` | Each editor write produces exactly one audit row in the same transaction; a failing publish returns the gate's message and leaves the product unchanged; occasions from CSV and editor; >3 interests warns |
-| `test:api` | `assets.spec.ts` | Type by content, size limit, duplicate hash, orphan cleanup; decompression bomb refused before decoding, pixel limit, GPS EXIF removed (section 4.1a); `/files/:assetId` sends `Content-Disposition: attachment`, `nosniff`, `no-store` and the sandbox CSP. Runs against the SeaweedFS container (section 8) |
+| `test:api` | `assets.spec.ts` | Type by content, size limit, duplicate hash, orphan cleanup; decompression bomb refused before decoding, pixel limit, GPS EXIF removed (section 4.1a); `/files/:assetId` sends `Content-Disposition: attachment`, `nosniff`, `no-store` and the sandbox CSP; a flat-memory test downloads a file several times larger than a set memory budget and checks the process's memory stays within it. Runs against the SeaweedFS container (section 8) |
 | `test:privacy` | additions | A canary chat message sent through the turn API never appears in any admin response, log line, audit row or table |
 | `test:security` | additions | CSP on pages; cookies `__Host-`, `Secure`, `HttpOnly`; `/files/:assetId` never serves without a session; no open redirect in the sign-in `next` parameter |
 | `test:parity` | none | Must stay at 0 differences; any occasion matching (D3) adds its own cases |
@@ -472,7 +479,8 @@ Checked on 2026-12-15:
   <https://github.com/seaweedfs/seaweedfs>). Its S3 gateway supports presigned URLs and multipart uploads, and it
   runs as one container (`weed server -s3`). Rejected: Adobe S3Mock, whose README says presigned URLs are
   "Accepted but not validated".
-- **Task M2-T14 (S):** replace the `minio` and `minio-init` services in `docker/compose.dev.yml` with `seaweedfs`
+- **Task M2-T14 (S):** switch the dev web and worker containers from the owner to `wfk_app` (section 5.1, known
+  gap), and replace the `minio` and `minio-init` services in `docker/compose.dev.yml` with `seaweedfs`
   (pinned tag, not `latest`) and a bucket-creating init step; add the same image as a service container in
   `.github/workflows/ci.yml` for `assets.spec.ts` and a new SigV4 round trip in `storage.spec.ts` (today CI has no
   S3 at all; storage tests use a fake fetch). Update `providers.md` (Docker Hub row: `seaweedfs` in dev and CI,
@@ -494,7 +502,7 @@ used for the sums in section 9.2.
 | ID | Task | Files | Depends on | Size (days) | Verified by | Hard constraint |
 | --- | --- | --- | --- | --- | --- | --- |
 | M2-T01 | Migration `0021`: `staff_session`, `staff_allowlist`, audit log append-only triggers and `txid` column, session settings, `asset.storage_key` comment; acceptance doc | `migrations/0021_staff_auth.sql`, `backend/test/schema/staff.spec.ts`, `docs/acceptance/m2-acceptance.md` | — | M (4) | `test:schema`; checksums; dump check | 2, 11 |
-| M2-T01b | Database role split (section 5.1): `wfk_owner` and `wfk_app`, grants and default privileges, pg-boss installed by migrate, second secret, test harness on two roles, runbook | `migrations/0022_roles.sql`, `backend/scripts/db.ts`, `backend/worker/index.ts`, `backend/scripts/import-cli.ts`, `backend/test/helpers/test-db.ts`, `docker/compose.yml`, `docs/runbooks/deploy.md` | T01 | M (4) | `staff.spec.ts` role cases; all suites green as `wfk_app` | 2, 11 |
+| M2-T01b | Database role split (section 5.1): `wfk_app` with per-table grants (owner = the existing migration user), pg-boss installed by migrate, second secret, test harness on two roles, runbook | `migrations/0022_roles.sql`, `backend/scripts/db.ts`, `backend/worker/index.ts`, `backend/scripts/import-cli.ts`, `backend/test/helpers/test-db.ts`, `docker/compose.yml`, `docs/runbooks/deploy.md` | T01 | M (4) | `staff.spec.ts` role cases; all suites green as `wfk_app` | 2, 11 |
 | M2-T02 | Occasions in CSV (import, export, header compatibility) and >3 interests warning; result counts wording | `packages/core/src/csv.ts`, `backend/src/csv/products.ts`, `backend/scripts/import-cli.ts`, `docs/curation/*` | — | M (3) | core and backend CSV tests; round trip | 12 |
 | M2-T03 | `requireStaff`, audit helper, Origin check, dev-only sign-in | `backend/src/auth/*`, `backend/src/audit.ts`, `backend/app/api/auth/dev/route.ts` | T01 | M (4) | `admin-roles.spec.ts` skeleton; dev sign-in 404 and startup cases | 2 |
 | M2-T04 | Google sign-in (D1: own flow, `jose` for token checks, JWKS through egress), staff sessions, POST-only sign-out, `staff:add` command | `backend/src/auth/google.ts`, `backend/app/api/auth/google/**`, `backend/app/api/auth/signout/route.ts`, `backend/scripts/staff-add.ts`, `providers.md`, `backend/src/providers.ts` | T03, A1 | L (6) | `auth.spec.ts` | 10 |
@@ -507,7 +515,7 @@ used for the sums in section 9.2.
 | M2-T11 | F23: pill-tap cap and per-address limit read from `ops_setting` | `packages/core/src/chat.ts`, `backend/src/turn/handle.ts` | — | S (1) | core test; demo suites unchanged | — |
 | M2-T12 | Parent UI lane: chat and product pages, page CSP | `backend/app/(parent)/**`, `docker/Caddyfile` | — (parallel) | L (9) | page snapshot tests; axe; security CSP test | 2, 3, 4, 5 |
 | M2-T13 | Staging rollout, acceptance run, load re-run (PROVISIONAL targets) | `docs/acceptance/m2-acceptance.md`, `docs/runbooks/deploy.md` | all | M (4) | acceptance rows on staging | all |
-| M2-T14 | Local S3: SeaweedFS replaces MinIO in dev, and joins CI (section 8.1) | `docker/compose.dev.yml`, `.github/workflows/ci.yml`, `backend/test/unit/storage.spec.ts`, `providers.md`, `docs/curation/import-dry-run.md` | — | S (2) | `--profile dev` starts on a clean machine; SigV4 round trip in CI | 10 |
+| M2-T14 | Local S3: SeaweedFS replaces MinIO in dev, and joins CI (section 8.1); dev Compose web and worker switch from owner credentials to `wfk_app` (section 5.1) | `docker/compose.dev.yml`, `.github/workflows/ci.yml`, `backend/test/unit/storage.spec.ts`, `providers.md`, `docs/curation/import-dry-run.md` | — | S (2) | `--profile dev` starts on a clean machine; SigV4 round trip in CI | 10 |
 
 ### 9.2 Lanes, split and totals
 
@@ -550,6 +558,10 @@ or the M1 findings that later became work. This estimate rests on these assumpti
 
 | File | Change |
 | --- | --- |
+| `migrations/0021_staff_auth.sql` | Created in T01: staff sessions, allowlist, audit append-only triggers and `txid`, session settings |
+| `migrations/0022_roles.sql` | Created in T01b: `wfk_app` grants, default sequence privileges |
+| `backend/test/schema/staff.spec.ts` | Created in T01 and T01b (allowlist, sessions, audit log, app role); T08 adds the four-eyes cases |
+| `docs/acceptance/m2-acceptance.md` | Created in T01; each task adds its rows |
 | `packages/core/src/csv.ts` | `occasions` column, >3 interests warning (T02) |
 | `packages/core/src/chat.ts` | Pill-tap cap from context instead of the constant 40 (T11) |
 | `backend/src/csv/products.ts` | Write and export `product_occasion` (T02) |
@@ -560,11 +572,11 @@ or the M1 findings that later became work. This estimate rests on these assumpti
 | `backend/src/providers.ts` | Google hosts in the egress allowlist (T04) |
 | `backend/src/jobs/queue-import.ts` | Take the staff user from the session when called from the admin (T10) |
 | `docker/Caddyfile` | Page CSP alongside the API one (T12) |
-| `docker/compose.dev.yml` | SeaweedFS replaces MinIO (T14, finding M2F1) |
+| `docker/compose.dev.yml` | SeaweedFS replaces MinIO; web and worker connect as `wfk_app`, not the owner (T14, finding M2F1, section 5.1) |
 | `docker/compose.yml` | `database_url_owner` secret mounted only into `migrate` (T01b) |
 | `docker/web.Dockerfile` | Build check that the standalone output holds `sharp`'s `@img/*` binaries (T07) |
 | `backend/package.json` | Runtime dependencies `jose` (T04) and `sharp` (T07); dev dependency Playwright (Q-M2-4) |
-| `backend/scripts/db.ts` | Migrate as `wfk_owner`; install and upgrade the pg-boss schema (T01b) |
+| `backend/scripts/db.ts` | Migrate as the owner (`DATABASE_URL_OWNER`); install and upgrade the pg-boss schema (T01b) |
 | `backend/worker/index.ts` | pg-boss with `migrate: false` as `wfk_app` (T01b) |
 | `backend/test/helpers/test-db.ts` | Template migrated as owner, suites connect as app role (T01b) |
 | `backend/test/unit/storage.spec.ts` | SigV4 round trip against SeaweedFS (T14) |
@@ -579,8 +591,6 @@ or the M1 findings that later became work. This estimate rests on these assumpti
 
 | File | Purpose |
 | --- | --- |
-| `migrations/0021_staff_auth.sql` | Staff sessions, allowlist, audit append-only, session settings |
-| `migrations/0022_roles.sql` | `wfk_owner` and `wfk_app`, grants, default privileges (T01b) |
 | `migrations/0023_four_eyes.sql` | Approval triggers and the owner override (T08) |
 | `backend/src/auth/google.ts` | Google sign-in and token checks |
 | `backend/src/auth/staff-session.ts` | Session create, read, revoke |
@@ -601,12 +611,10 @@ or the M1 findings that later became work. This estimate rests on these assumpti
 | `backend/app/(parent)/page.tsx` | Parent chat page |
 | `backend/app/(parent)/p/[id]/page.tsx` | Parent product page |
 | `backend/scripts/staff-add.ts` | Add the first owner |
-| `backend/test/schema/staff.spec.ts` | Schema tests (section 7) |
 | `backend/test/api/auth.spec.ts` | Sign-in tests |
 | `backend/test/api/admin-roles.spec.ts` | Role matrix over every admin route |
 | `backend/test/api/admin-catalogue.spec.ts` | Editor, publish, audit, occasions |
 | `backend/test/api/assets.spec.ts` | Upload and download tests |
-| `docs/acceptance/m2-acceptance.md` | M2 acceptance rows |
 
 ---
 

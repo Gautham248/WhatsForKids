@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { boot } from '@/src/startup';
 import { captureLogs } from '@/src/log';
-import { createTestDb, type TestDb } from '../helpers/test-db';
+import { createTestDb, withOwner, type TestDb } from '../helpers/test-db';
 
 const KEYS = { IP_HASH_KEY: 'i'.repeat(40), DEVICE_HASH_KEY: 'd'.repeat(40) };
 const sourceFor = (db: TestDb, env: string) => ({ WFK_ENV: env, DATABASE_URL: db.url, ...KEYS });
@@ -72,12 +72,15 @@ describe('startup check', () => {
     const c = production.client;
     const brandId = (await c.query<{ id: string }>(`INSERT INTO brand (name, url, platform) VALUES ('Real', 'https://real-brand.in', 'shopify') RETURNING id`))
       .rows[0]?.id;
-    await c.query('ALTER TABLE product DISABLE TRIGGER product_no_synthetic');
-    await c.query(
-      `INSERT INTO product (brand_id, source_url, name, price_paise, price_as_of, legacy_ref) VALUES ($1, 'https://real-brand.in/p/1', 'P', 100, '2099-06-01', 'syn-001')`,
-      [brandId]
-    );
-    await c.query('ALTER TABLE product ENABLE TRIGGER product_no_synthetic');
+    // Simulates a bypass of the guard. Disabling a trigger needs table ownership, which the app role lacks (0022).
+    await withOwner(production, async (o) => {
+      await o.query('ALTER TABLE product DISABLE TRIGGER product_no_synthetic');
+      await o.query(
+        `INSERT INTO product (brand_id, source_url, name, price_paise, price_as_of, legacy_ref) VALUES ($1, 'https://real-brand.in/p/1', 'P', 100, '2099-06-01', 'syn-001')`,
+        [brandId]
+      );
+      await o.query('ALTER TABLE product ENABLE TRIGGER product_no_synthetic');
+    });
     try {
       expect(await bootResult(production, 'production')).toEqual({
         ok: false,
@@ -95,9 +98,11 @@ describe('startup check', () => {
 
   it('refuses a production database holding a brand on a reserved test host', async () => {
     const c = production.client;
-    await c.query('ALTER TABLE brand DISABLE TRIGGER brand_no_synthetic');
-    await c.query(`INSERT INTO brand (name, url, platform) VALUES ('Leak', 'https://alder-test.example', 'shopify')`);
-    await c.query('ALTER TABLE brand ENABLE TRIGGER brand_no_synthetic');
+    await withOwner(production, async (o) => {
+      await o.query('ALTER TABLE brand DISABLE TRIGGER brand_no_synthetic');
+      await o.query(`INSERT INTO brand (name, url, platform) VALUES ('Leak', 'https://alder-test.example', 'shopify')`);
+      await o.query('ALTER TABLE brand ENABLE TRIGGER brand_no_synthetic');
+    });
     try {
       expect(await bootResult(production, 'production')).toMatchObject({ ok: false, reason: expect.stringContaining('(1 brands, 0 products)') });
     } finally {

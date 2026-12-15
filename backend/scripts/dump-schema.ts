@@ -5,7 +5,8 @@
 //   npm -w backend run db:dump-schema               regenerate docs/docs/schema.sql
 //   npm -w backend run db:dump-schema -- --check    fail if docs/docs/schema.sql differs from the database (CI)
 //
-// DATABASE_URL comes from the environment or backend/.env. PG_DUMP is the path of a pg_dump 16 binary (default:
+// DATABASE_URL_OWNER (else DATABASE_URL) comes from the environment or backend/.env:
+// the owner sees every table, the app role only those granted to it. PG_DUMP is the path of a pg_dump 16 binary (default:
 // pg_dump on the PATH; on macOS with Homebrew, /opt/homebrew/opt/postgresql@16/bin/pg_dump).
 
 import { spawnSync } from 'node:child_process';
@@ -37,8 +38,8 @@ const serverMajor = async (databaseUrl: string) => {
 
 const main = async () => {
   const envFile = join(BACKEND_DIR, '.env');
-  if (!process.env.DATABASE_URL && existsSync(envFile)) process.loadEnvFile(envFile);
-  const { DATABASE_URL, PG_DUMP } = envSchema.parse(process.env);
+  if (!process.env.DATABASE_URL_OWNER && !process.env.DATABASE_URL && existsSync(envFile)) process.loadEnvFile(envFile);
+  const { DATABASE_URL, PG_DUMP } = envSchema.parse({ ...process.env, DATABASE_URL: process.env.DATABASE_URL_OWNER ?? process.env.DATABASE_URL });
   await assertFullyMigrated(DATABASE_URL);
   if ((await serverMajor(DATABASE_URL)) !== MAJOR) throw new Error(`the database is not Postgres ${MAJOR}`);
   const version = spawnSync(PG_DUMP, ['--version'], { encoding: 'utf8' });

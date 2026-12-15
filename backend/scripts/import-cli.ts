@@ -22,7 +22,7 @@ export const runImportCli = async (kind: ImportKind) => {
     process.exit(2);
   }
   const runtime = await bootOrExit('wfk-cli');
-  const boss = new PgBoss({ connectionString: runtime.config.databaseUrl, application_name: 'wfk-cli-boss', max: 1 });
+  const boss = new PgBoss({ connectionString: runtime.config.databaseUrl, application_name: 'wfk-cli-boss', max: 1, migrate: false });
   try {
     if (!runtime.objects) throw new Error('object storage is not configured (S3_ENDPOINT)');
     await boss.start();

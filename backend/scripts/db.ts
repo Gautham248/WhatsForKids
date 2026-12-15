@@ -6,14 +6,17 @@
 //   npm -w backend run db:checksums -- --write    record the SHA-256 of every migration file (after adding one)
 //   npm -w backend run db:checksums               fail if an applied migration file was edited
 //
-// DATABASE_URL comes from the environment, a Docker secret file named by DATABASE_URL_FILE (the migrate container),
-// or backend/.env (see backend/.env.example).
+// Runs as the migration user, which owns the schema (plans/m2-plan.md 5.1): DATABASE_URL_OWNER, or the Docker secret
+// file named by DATABASE_URL_OWNER_FILE (the migrate container), or backend/.env. DATABASE_URL and DATABASE_URL_FILE
+// are still read when no owner URL is set, so a database without the role split keeps working.
+// `migrate` and `init` also install or upgrade pg-boss's schema and grant wfk_app its runtime rights.
 
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import pg from 'pg';
 import { z } from 'zod';
 import { BACKEND_DIR, checkChecksums, runMigrations, writeChecksums } from '../src/db/migrations';
+import { installPgBoss } from '../src/db/pgboss-install';
 
 const ENVIRONMENTS = ['dev', 'ci', 'staging', 'production'] as const;
 
@@ -53,6 +56,10 @@ const parseArgs = (argv: string[]): Command => {
 const migrate = async (databaseUrl: string, direction: 'up' | 'down', count: number) => {
   const applied = await runMigrations({ databaseUrl, direction, count });
   console.info(`[db]: ${direction} ${applied.length} migration(s)${applied.length ? `: ${applied.join(', ')}` : ''}`);
+  if (direction === 'up') {
+    await installPgBoss(databaseUrl);
+    console.info('[db]: pg-boss schema current; queues created; wfk_app granted');
+  }
 };
 
 /** Name this database's environment. Idempotent for the same name; refuses to rename. */
@@ -86,8 +93,14 @@ const main = async () => {
     }
     return;
   }
-  const fromFile = !process.env.DATABASE_URL && process.env.DATABASE_URL_FILE ? readFileSync(process.env.DATABASE_URL_FILE, 'utf8').trim() : undefined;
-  const { DATABASE_URL } = envSchema.parse({ DATABASE_URL: process.env.DATABASE_URL ?? fromFile });
+  const readFile = (name: string | undefined) => (name ? readFileSync(name, 'utf8').trim() : undefined);
+  const { DATABASE_URL } = envSchema.parse({
+    DATABASE_URL:
+      process.env.DATABASE_URL_OWNER ??
+      readFile(process.env.DATABASE_URL_OWNER_FILE) ??
+      process.env.DATABASE_URL ??
+      readFile(process.env.DATABASE_URL_FILE)
+  });
   checkChecksums();
   if (command.name === 'migrate') await migrate(DATABASE_URL, 'up', Infinity);
   else if (command.name === 'down') await migrate(DATABASE_URL, 'down', command.count);

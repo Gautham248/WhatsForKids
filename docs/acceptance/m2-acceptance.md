@@ -4,7 +4,7 @@ One row per M2 behaviour. Each row names the automated test that checks it on ev
 confirms the deployed system and does not discover the logic for the first time. Rows are added by the task that
 builds the behaviour; a row with no test yet is marked **to do** with its task.
 
-**Status (2026-12-15): first version, written in M2-T01.** Only the T01 rows have tests. Not yet run on staging,
+**Status (2026-12-15): first version, written in M2-T01.** Only the T01 and T01b rows have tests. Not yet run on staging,
 which still needs the client's server, Google OAuth client and bucket (Q9, A1).
 
 ## How to run it
@@ -19,9 +19,9 @@ secret).
 | S1 | Staff allowlist holds one row per lower-case email, staff roles only | `staff:add` twice with the same email in another case: second refused | `backend/test/schema/staff.spec.ts` "staff_allowlist" | |
 | S2 | Staff sessions store only the SHA-256 of the token | `SELECT octet_length(id) FROM staff_session` is 32 for every row; no other binary or text column | `staff.spec.ts` "staff_session" | |
 | S3 | Session lengths are 12 hours absolute and 2 hours idle, adjustable within limits | `SELECT staff_session_hours, staff_idle_minutes FROM ops_setting` | `staff.spec.ts` "ops_setting session lengths" | |
-| S4 | The audit log refuses UPDATE, DELETE and TRUNCATE | each statement fails with "audit_log is append-only" | `staff.spec.ts` "audit_log is append-only" | |
+| S4 | The audit log refuses UPDATE, DELETE and TRUNCATE | each statement as the app role: permission denied; as the owner: "audit_log is append-only" | `staff.spec.ts` "audit_log is append-only" | |
 | S5 | A user with audit rows cannot be deleted; a user without them can | delete a test staff user who has acted: refused on the foreign key | `staff.spec.ts` "audit_log and app_user deletion" | |
-| S6 | The app role cannot drop or disable triggers, run DDL, or change the audit log | as `wfk_app`: `DROP TRIGGER`, `ALTER TABLE audit_log DISABLE TRIGGER ALL`, `CREATE TABLE` all refused | **to do** (M2-T01b) | |
+| S6 | The app role cannot drop or disable triggers, run DDL, or change the audit log | as `wfk_app`: `DROP TRIGGER`, `ALTER TABLE audit_log DISABLE TRIGGER ALL`, `CREATE TABLE` all refused | `staff.spec.ts` "the app role"; every suite runs as `wfk_app` | |
 | S7 | `/api/auth/dev` returns 404 in staging and production; the server refuses to start with `WFK_DEV_SIGNIN=1` there | `curl -i -X POST https://<staging>/api/auth/dev` | **to do** (M2-T03) | |
 | S8 | Google sign-in, sign-out (POST only), allowlist and role checks on every admin route | sign in as a curator, an approver and a non-staff account | **to do** (M2-T04, `auth.spec.ts`, `admin-roles.spec.ts`) | |
 | S9 | Four-eyes approvals, with the owner override | approve own evidence as approver (refused), as owner with reason (allowed, one audit row) | **to do** (M2-T08) | |

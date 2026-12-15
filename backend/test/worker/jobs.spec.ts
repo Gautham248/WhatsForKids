@@ -175,7 +175,7 @@ describe('retention.purge', () => {
 
 describe('the worker with pg-boss', () => {
   it('runs a queued catalogue import to the end', async () => {
-    const boss = new PgBoss({ connectionString: testDb.url, application_name: 'wfk-test-boss', max: 2 });
+    const boss = new PgBoss({ connectionString: testDb.url, application_name: 'wfk-test-boss', max: 2, migrate: false });
     await boss.start();
     try {
       await setUpWorker(boss, runtime, { cdn: null });

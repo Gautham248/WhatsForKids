@@ -1,11 +1,13 @@
 // M2 staff schema (plans/m2-plan.md 2.2, 2.5, 5 and 5.1): staff allowlist, staff sessions, session settings and
-// the append-only audit log. Migration 0021.
+// the append-only audit log (migration 0021), and what the app role may and may not do (migration 0022).
+// The client connects as wfk_app, like the running app. Trigger behaviour is checked as the migration user too,
+// because the app role is stopped by missing grants before the triggers run.
 
 import { createHash, randomBytes } from 'node:crypto';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { insertApprover } from '../helpers/fixtures';
-import { createTestDb, PG, rejection, type TestDb } from '../helpers/test-db';
+import { APP_ROLE, createTestDb, PG, rejection, withOwner, type TestDb } from '../helpers/test-db';
 
 let db: TestDb;
 beforeAll(async () => {
@@ -107,7 +109,7 @@ describe('ops_setting session lengths', () => {
 });
 
 describe('audit_log is append-only', () => {
-  it('accepts inserts', async () => {
+  it('accepts inserts from the app role', async () => {
     expect(await insertAudit()).toBeTruthy();
   });
 
@@ -115,12 +117,26 @@ describe('audit_log is append-only', () => {
     ['UPDATE', `UPDATE audit_log SET action = 'edited'`],
     ['DELETE', `DELETE FROM audit_log`],
     ['TRUNCATE', `TRUNCATE audit_log`]
-  ])('refuses %s', async (op, sql) => {
+  ])('refuses %s from the app role (no grant)', async (_op, sql) => {
     await insertAudit();
-    const err = await rejection(db.client, sql);
-    expect(err.code).toBe(PG.RAISE_EXCEPTION);
-    expect(err.message).toContain(`audit_log is append-only: ${op}`);
+    expect((await rejection(db.client, sql)).code).toBe(PG.INSUFFICIENT_PRIVILEGE);
   });
+
+  it.each([
+    ['UPDATE', `UPDATE audit_log SET action = 'edited'`],
+    ['DELETE', `DELETE FROM audit_log`],
+    ['TRUNCATE', `TRUNCATE audit_log`]
+  ])('refuses %s even from the migration user (trigger)', (op, sql) =>
+    withOwner(
+      db,
+      async (c) => {
+        await c.query(`INSERT INTO audit_log (action, entity) VALUES ('test.write', 'product')`);
+        const err = await rejection(c, sql);
+        expect(err.code).toBe(PG.RAISE_EXCEPTION);
+        expect(err.message).toContain(`audit_log is append-only: ${op}`);
+      },
+      { rollback: true }
+    ));
 
   it('records the writing transaction: the same within one, different in another', async () => {
     const a = await insertAudit();
@@ -165,5 +181,106 @@ describe('audit_log and app_user deletion (M3 account deletion)', () => {
     await q(`INSERT INTO staff_session (id, user_id, expires_at) VALUES ($1, $2, now() + interval '1 hour')`, [tokenHash(), user]);
     await q(`DELETE FROM app_user WHERE id = $1`, [user]);
     expect(await q(`SELECT count(*)::int AS n FROM staff_session WHERE user_id = $1`, [user])).toEqual([{ n: 0 }]);
+  });
+});
+
+describe('the app role (0022, plans/m2-plan.md 5.1)', () => {
+  it('owns nothing and has no role attributes beyond login', async () => {
+    expect(await q(`SELECT current_user AS who`)).toEqual([{ who: APP_ROLE }]);
+    expect(
+      await q(`SELECT rolsuper, rolcreatedb, rolcreaterole, rolbypassrls, rolreplication FROM pg_roles WHERE rolname = $1`, [APP_ROLE])
+    ).toEqual([{ rolsuper: false, rolcreatedb: false, rolcreaterole: false, rolbypassrls: false, rolreplication: false }]);
+    expect(
+      await q(
+        `SELECT count(*)::int AS n FROM pg_class c JOIN pg_roles r ON r.oid = c.relowner
+         WHERE r.rolname = $1`,
+        [APP_ROLE]
+      )
+    ).toEqual([{ n: 0 }]);
+  });
+
+  it.each([
+    ['drop the audit trigger', 'DROP TRIGGER audit_log_no_update_delete ON audit_log'],
+    ['disable the audit triggers', 'ALTER TABLE audit_log DISABLE TRIGGER ALL'],
+    ['replace the trigger function', `CREATE OR REPLACE FUNCTION audit_log_append_only() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$`],
+    ['drop the trigger function', 'DROP FUNCTION audit_log_append_only() CASCADE'],
+    ['create a table in public', 'CREATE TABLE probe (id int)'],
+    ['create a table in pgboss', 'CREATE TABLE pgboss.probe (id int)'],
+    ['alter a pg-boss table', 'ALTER TABLE pgboss.job ADD COLUMN probe int'],
+    ['truncate a pg-boss table', 'TRUNCATE pgboss.job'],
+    ['drop a table', 'DROP TABLE product CASCADE']
+  ])('cannot %s', async (_label, sql) => {
+    const err = await rejection(db.client, sql);
+    // 42501: permission denied; must be owner. Both mean the app role was refused.
+    expect([PG.INSUFFICIENT_PRIVILEGE]).toContain(err.code);
+  });
+
+  it('cannot grant itself more (Postgres only warns, and grants nothing)', async () => {
+    await q('GRANT UPDATE, DELETE, TRUNCATE ON audit_log TO wfk_app');
+    expect(await q(`SELECT has_table_privilege($1, 'audit_log', 'UPDATE, DELETE, TRUNCATE') AS any`, [APP_ROLE])).toEqual([{ any: false }]);
+  });
+
+  // Every table and view needs a decision here. A new relation without one fails this test, so its migration must
+  // grant (or deliberately not grant) the app role what it needs.
+  const RW = 'SELECT, INSERT, UPDATE, DELETE';
+  const DECISIONS: Record<string, string> = {
+    ...Object.fromEntries(
+      [
+        'app_user', 'asset', 'brand', 'brand_authorisation', 'brand_sales_report', 'catalogue_state', 'cdn_purge_outbox',
+        'chat', 'child_profile', 'child_profile_interest', 'consent_record', 'deletion_request', 'editorial_profile',
+        'evidence', 'feature_flag', 'guest_device_day', 'history_entry', 'import_run', 'llm_usage',
+        'metrics_daily_rollup', 'ops_setting', 'product', 'product_impression_day', 'product_interest',
+        'product_occasion', 'product_status_log', 'purchase_route', 'reason_line', 'redirect_event', 'saved_item',
+        'scrape_diff', 'scrape_fixture', 'scrape_run', 'scrape_site', 'scrape_snapshot', 'session', 'spend_alert',
+        'staff_allowlist', 'staff_session', 'wishlist', 'wishlist_item'
+      ].map((t) => [t, RW])
+    ),
+    ...Object.fromEntries(
+      [
+        'age_band', 'budget_cap', 'category', 'interest_tag', 'occasion', 'deployment_env', 'pgmigrations',
+        'product_visible', 'product_age_band', 'editorial_profile_current', 'evidence_current', 'redirect_counted',
+        'metrics_daily', 'metrics_product'
+      ].map((t) => [t, 'SELECT'])
+    ),
+    audit_log: 'SELECT, INSERT'
+  };
+
+  it('has exactly the decided rights on every table and view in public, and never TRUNCATE, REFERENCES or TRIGGER', async () => {
+    const rows = await q(
+      `SELECT c.relname AS name,
+              array_to_string(ARRAY(
+                SELECT p FROM unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) AS p
+                WHERE has_table_privilege($1, c.oid, p)
+              ), ', ') AS rights
+       FROM pg_class c
+       WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+       ORDER BY c.relname`,
+      [APP_ROLE]
+    );
+    expect(Object.fromEntries(rows.map((r) => [r.name, r.rights]))).toEqual(
+      Object.fromEntries(Object.entries(DECISIONS).sort(([a], [b]) => a.localeCompare(b)))
+    );
+  });
+
+  it('can use pg-boss tables at runtime but not create anything there', async () => {
+    expect(
+      await q(
+        `SELECT has_schema_privilege($1, 'pgboss', 'USAGE') AS usage, has_schema_privilege($1, 'pgboss', 'CREATE') AS create_pgboss,
+                has_schema_privilege($1, 'public', 'CREATE') AS create_public,
+                has_table_privilege($1, 'pgboss.job', 'SELECT, INSERT, UPDATE, DELETE') AS job_rw,
+                has_table_privilege($1, 'pgboss.job', 'TRUNCATE') AS job_truncate`,
+        [APP_ROLE]
+      )
+    ).toEqual([{ usage: true, create_pgboss: false, create_public: false, job_rw: true, job_truncate: false }]);
+  });
+
+  it('finds the five worker queues already created by the migration step', async () => {
+    expect((await q(`SELECT name FROM pgboss.queue ORDER BY name`)).map((r) => r.name)).toEqual([
+      'catalogue.sweep',
+      'cdn.purge',
+      'csv.import',
+      'retention.purge',
+      'sales.import'
+    ]);
   });
 });
