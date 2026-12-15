@@ -3,15 +3,26 @@
 // all apply, and CSV never changes a product's stage (new products start as `discovered`).
 
 import { sql } from 'kysely';
-import { productsToCsv, validateProductRows, type CsvError, type ProductCsvContext, type ProductExportRow, type ProductRow } from '@wfk/core/csv';
+import {
+  productsToCsv,
+  validateProductRows,
+  type CsvError,
+  type CsvWarning,
+  type ProductCsvContext,
+  type ProductExportRow,
+  type ProductRow
+} from '@wfk/core/csv';
 import type { Db } from '../db/client';
 
-export type ImportResult = { ok: true; created: number; updated: number; unchanged: number } | { ok: false; errors: CsvError[] };
+export type ImportResult =
+  | { ok: true; created: number; updated: number; unchanged: number; warnings: CsvWarning[] }
+  | { ok: false; errors: CsvError[]; warnings: CsvWarning[] };
 
 export const productCsvContext = async (db: Db, at: Date): Promise<ProductCsvContext> => {
-  const [categories, interests, brands, products, today] = await Promise.all([
+  const [categories, interests, occasions, brands, products, today] = await Promise.all([
     db.selectFrom('category').select('slug').execute(),
     db.selectFrom('interest_tag').select('slug').execute(),
+    db.selectFrom('occasion').select('slug').execute(),
     db.selectFrom('brand').select(['id', 'name', 'url']).execute(),
     db.selectFrom('product').select(['id', 'source_url']).execute(),
     sql<{ today: string }>`SELECT app_today(${at.toISOString()}::timestamptz)::text AS today`.execute(db)
@@ -19,6 +30,7 @@ export const productCsvContext = async (db: Db, at: Date): Promise<ProductCsvCon
   return {
     categories: new Set(categories.map((c) => c.slug)),
     interests: new Set(interests.map((i) => i.slug)),
+    occasions: new Set(occasions.map((o) => o.slug)),
     brands,
     products: new Map(products.map((p) => [p.id, p.source_url])),
     today: today.rows[0]?.today ?? ''
@@ -42,7 +54,30 @@ const columnsOf = (r: ProductRow) => ({
   curator_boost: r.curatorBoost
 });
 
-/** Writes validated rows in one transaction. A row whose values are all unchanged is not touched at all. */
+/**
+ * Replaces the product's rows in a link table (interests, occasions) only if the set differs, so an unchanged row
+ * fires no trigger and counts as unchanged. Returns whether it changed anything.
+ */
+const syncLinks = async (
+  trx: Db,
+  table: 'product_interest' | 'product_occasion',
+  productId: string,
+  wanted: readonly string[]
+): Promise<boolean> => {
+  const column = table === 'product_interest' ? 'interest_slug' : 'occasion_slug';
+  const { rows } = await sql<{ slug: string }>`SELECT ${sql.ref(column)} AS slug FROM ${sql.table(table)} WHERE product_id = ${productId}::uuid`.execute(trx);
+  const current = rows.map((r) => r.slug).sort();
+  const next = [...wanted].sort();
+  if (current.join('|') === next.join('|')) return false;
+  await sql`DELETE FROM ${sql.table(table)} WHERE product_id = ${productId}::uuid`.execute(trx);
+  for (const slug of next) await sql`INSERT INTO ${sql.table(table)} (product_id, ${sql.ref(column)}) VALUES (${productId}::uuid, ${slug})`.execute(trx);
+  return true;
+};
+
+/**
+ * Writes validated rows in one transaction. A row whose values are all unchanged is not touched at all. A row from a
+ * file without the occasions column (occasions null) leaves the product's occasions as they are.
+ */
 export const applyProductRows = async (db: Db, rows: readonly ProductRow[]) =>
   db.transaction().execute(async (trx) => {
     let created = 0;
@@ -70,15 +105,8 @@ export const applyProductRows = async (db: Db, rows: readonly ProductRow[]) =>
           changed = true;
         }
       }
-      const current = (await trx.selectFrom('product_interest').select('interest_slug').where('product_id', '=', id).execute())
-        .map((x) => x.interest_slug)
-        .sort();
-      const wanted = [...r.interests].sort();
-      if (current.join('|') !== wanted.join('|')) {
-        await trx.deleteFrom('product_interest').where('product_id', '=', id).execute();
-        if (wanted.length) await trx.insertInto('product_interest').values(wanted.map((interest_slug) => ({ product_id: id, interest_slug }))).execute();
-        changed = true;
-      }
+      if (await syncLinks(trx, 'product_interest', id, r.interests)) changed = true;
+      if (r.occasions !== null && (await syncLinks(trx, 'product_occasion', id, r.occasions))) changed = true;
       if (r.id !== null && changed) updated++;
     }
     return { created, updated, unchanged: rows.length - created - updated };
@@ -86,9 +114,9 @@ export const applyProductRows = async (db: Db, rows: readonly ProductRow[]) =>
 
 /** Validates the whole file, then writes it only if every row is valid (plan 8.2). */
 export const importProductsCsv = async (db: Db, text: string, at: Date): Promise<ImportResult> => {
-  const { valid, errors } = validateProductRows(text, await productCsvContext(db, at));
-  if (errors.length) return { ok: false, errors };
-  return { ok: true, ...(await applyProductRows(db, valid)) };
+  const { valid, errors, warnings } = validateProductRows(text, await productCsvContext(db, at));
+  if (errors.length) return { ok: false, errors, warnings };
+  return { ok: true, ...(await applyProductRows(db, valid)), warnings };
 };
 
 /** Every product, ordered by id, as the export file. */
@@ -106,6 +134,7 @@ export const exportProductsCsv = async (db: Db): Promise<string> => {
       'p.age_min_months',
       'p.age_max_months',
       sql<string[]>`coalesce((SELECT array_agg(i.interest_slug ORDER BY i.interest_slug) FROM product_interest i WHERE i.product_id = p.id), '{}')`.as('interests'),
+      sql<string[]>`coalesce((SELECT array_agg(o.occasion_slug ORDER BY o.occasion_slug) FROM product_occasion o WHERE o.product_id = p.id), '{}')`.as('occasions'),
       'p.material',
       'p.pieces',
       'p.availability_note',
@@ -129,6 +158,7 @@ export const exportProductsCsv = async (db: Db): Promise<string> => {
         ageMinMonths: r.age_min_months,
         ageMaxMonths: r.age_max_months,
         interests: r.interests,
+        occasions: r.occasions,
         material: r.material,
         pieces: r.pieces,
         availabilityNote: r.availability_note,

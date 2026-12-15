@@ -262,6 +262,33 @@ describe('the app role (0022, plans/m2-plan.md 5.1)', () => {
     );
   });
 
+  // Table rights cover every column only if no column has rights of its own. This checks each column against its
+  // table's decision (column rights are SELECT, INSERT, UPDATE), so a new column (for example import_run's counts and
+  // warnings, 0023) is covered with no change here.
+  it('has the same rights on every column as on its table', async () => {
+    const rows = await q(
+      `SELECT c.relname AS name, a.attname AS col,
+              array_to_string(ARRAY(
+                SELECT p FROM unnest(ARRAY['SELECT', 'INSERT', 'UPDATE']) AS p WHERE has_column_privilege($1, c.oid, a.attnum, p)
+              ), ', ') AS rights
+       FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+       WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+       ORDER BY 1, 2`,
+      [APP_ROLE]
+    );
+    const expected = (table: string) =>
+      (DECISIONS[table] ?? '').split(', ').filter((p) => ['SELECT', 'INSERT', 'UPDATE'].includes(p)).join(', ');
+    const wrong = rows.filter((r) => r.rights !== expected(String(r.name))).map((r) => `${r.name}.${r.col}: ${r.rights}`);
+    expect(wrong).toEqual([]);
+    const importRun = rows.filter((r) => r.name === 'import_run' && ['rows_created', 'rows_updated', 'rows_unchanged', 'warnings'].includes(String(r.col)));
+    expect(importRun.map((r) => `${r.col}: ${r.rights}`)).toEqual([
+      'rows_created: SELECT, INSERT, UPDATE',
+      'rows_unchanged: SELECT, INSERT, UPDATE',
+      'rows_updated: SELECT, INSERT, UPDATE',
+      'warnings: SELECT, INSERT, UPDATE'
+    ]);
+  });
+
   it('can use pg-boss tables at runtime but not create anything there', async () => {
     expect(
       await q(

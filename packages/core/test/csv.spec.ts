@@ -3,6 +3,9 @@
 import { describe, expect, it } from "vitest";
 import {
   CSV_MAX_ROWS,
+  CSV_WARNING_MESSAGES,
+  LEGACY_PRODUCT_EXPORT_HEADER,
+  LEGACY_PRODUCT_HEADER,
   paiseToRupees,
   parseCsv,
   PRODUCT_EXPORT_HEADER,
@@ -24,7 +27,8 @@ const EXISTING = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const OTHER = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const ctx: ProductCsvContext = {
   categories: new Set(["building", "books"]),
-  interests: new Set(["dinosaurs", "space", "art"]),
+  interests: new Set(["dinosaurs", "space", "art", "music"]),
+  occasions: new Set(["birthday", "festival", "return_gift"]),
   brands: [
     { id: BRAND, name: "Oak & Pine", url: "https://www.oakpine.in" },
     { id: BRAND2, name: "Twin", url: "https://twin-a.in" },
@@ -47,6 +51,7 @@ const good: Record<(typeof PRODUCT_HEADER)[number], string> = {
   age_min_months: "12",
   age_max_months: "36",
   interests: "art|space",
+  occasions: "birthday",
   material: "Neem wood",
   pieces: "7",
   availability_note: "",
@@ -65,7 +70,7 @@ describe("validateProductRows", () => {
       {
         line: 2, id: null, brandId: BRAND, sourceUrl: good.source_url, name: good.name, pricePaise: 149_950,
         priceAsOf: "2026-11-30", category: "building", ageMinMonths: 12, ageMaxMonths: 36, interests: ["art", "space"],
-        material: "Neem wood", pieces: "7", availabilityNote: "", shortDescription: "- great for travel", giftable: true, curatorBoost: 0,
+        occasions: ["birthday"], material: "Neem wood", pieces: "7", availabilityNote: "", shortDescription: "- great for travel", giftable: true, curatorBoost: 0,
       },
     ]);
   });
@@ -118,7 +123,7 @@ describe("validateProductRows", () => {
 
   it("never repeats a cell's value in an error", () => {
     const canary = "ZQX-canary-7731";
-    const r = validateProductRows(file({ brand: canary, source_url: canary, category: canary, interests: canary, giftable: canary }), ctx);
+    const r = validateProductRows(file({ brand: canary, source_url: canary, category: canary, interests: canary, occasions: canary, giftable: canary }), ctx);
     expect(r.errors.length).toBeGreaterThan(3);
     expect(JSON.stringify(r.errors)).not.toContain("ZQX");
   });
@@ -138,6 +143,75 @@ describe("validateProductRows", () => {
   });
 });
 
+describe("occasions column and header forms (M2-T02, plan 3.3)", () => {
+  /** M1's export header, written out in full so a change to the legacy constants cannot pass unnoticed. */
+  const M1_EXPORT_HEADER =
+    "id,brand,source_url,name,price_inr,price_as_of,category,age_min_months,age_max_months,interests,material,pieces,availability_note,short_description,giftable,curator_boost,status";
+  const legacyRow = LEGACY_PRODUCT_HEADER.map((h) => good[h as keyof typeof good]);
+
+  it("reads occasions from the new header; blank means none", () => {
+    expect(validateProductRows(file({ occasions: "festival|birthday" }), ctx).valid[0]?.occasions).toEqual(["festival", "birthday"]);
+    expect(validateProductRows(file({ occasions: " birthday | return_gift " }), ctx).valid[0]?.occasions).toEqual(["birthday", "return_gift"]);
+    expect(validateProductRows(file({ occasions: "" }), ctx).valid[0]?.occasions).toEqual([]);
+  });
+
+  it("refuses an unknown or repeated occasion, naming the column but never the value", () => {
+    expect(codes({ occasions: "wedding" })).toEqual(["2:occasions:unknown_occasion"]);
+    expect(codes({ occasions: "birthday|birthday" })).toEqual(["2:occasions:bad_occasions"]);
+    expect(JSON.stringify(validateProductRows(file({ occasions: "wedding" }), ctx).errors)).not.toContain("wedding");
+  });
+
+  it("still imports M1's import header: occasions null (left as they are), every other column read by name", () => {
+    const r = validateProductRows(toCsv([[...LEGACY_PRODUCT_HEADER], legacyRow]), ctx);
+    expect(r.errors).toEqual([]);
+    expect(r.valid[0]).toMatchObject({ occasions: null, interests: ["art", "space"], material: "Neem wood", pieces: "7", giftable: true });
+  });
+
+  it("still imports an M1 export file (with status)", () => {
+    expect(LEGACY_PRODUCT_EXPORT_HEADER.join(",")).toBe(M1_EXPORT_HEADER);
+    const r = validateProductRows(`${M1_EXPORT_HEADER}\n${toCsv([[...legacyRow, "published"]])}`, ctx);
+    expect(r.errors).toEqual([]);
+    expect(r.valid[0]).toMatchObject({ occasions: null, material: "Neem wood", curatorBoost: 0 });
+  });
+
+  it("accepts exactly four header forms; any other order or set of columns is bad_header", () => {
+    const withRow = (header: readonly string[]) =>
+      validateProductRows(toCsv([[...header], header.map((h) => (h === "status" ? "published" : good[h as keyof typeof good]))]), ctx).errors;
+    for (const header of [PRODUCT_HEADER, PRODUCT_EXPORT_HEADER, LEGACY_PRODUCT_HEADER, LEGACY_PRODUCT_EXPORT_HEADER]) expect(withRow(header)).toEqual([]);
+    const moved = [...LEGACY_PRODUCT_HEADER, "occasions"];
+    expect(withRow(moved).map((e) => e.code)).toEqual(["bad_header"]);
+    expect(withRow(PRODUCT_HEADER.filter((h) => h !== "material")).map((e) => e.code)).toEqual(["bad_header"]);
+  });
+
+  it("exports the new header, occasions sorted", () => {
+    const row = { ...validateProductRows(file({ occasions: "return_gift|birthday" }), ctx).valid[0], id: EXISTING, status: "draft" };
+    const text = productsToCsv([{ ...row, occasions: row.occasions ?? [], brandId: BRAND, sourceUrl: "https://oakpine.in/p/stacker" }]);
+    const [head, cells] = parseCsv(text);
+    expect(head).toEqual([...PRODUCT_EXPORT_HEADER]);
+    expect(cells?.[PRODUCT_EXPORT_HEADER.indexOf("occasions")]).toBe("birthday|return_gift");
+  });
+});
+
+describe("more than 3 interests is a warning (plan 3.5, finding M2F8)", () => {
+  it("warns on 4 interests, with the line, and still accepts the row", () => {
+    const r = validateProductRows(file({}, { source_url: "https://oakpine.in/p/four", interests: "art|space|music|dinosaurs" }), ctx);
+    expect(r.errors).toEqual([]);
+    expect(r.valid).toHaveLength(2);
+    expect(r.warnings).toEqual([{ line: 3, column: "interests", code: "many_interests", message: CSV_WARNING_MESSAGES.many_interests }]);
+    expect(JSON.stringify(r.warnings)).not.toContain("dinosaurs");
+  });
+
+  it("does not warn on 3 or fewer", () => {
+    expect(validateProductRows(file({ interests: "art|space|music" }), ctx).warnings).toEqual([]);
+  });
+
+  it("keeps more than 10 (or a repeat) an error, without a warning on top", () => {
+    const r = validateProductRows(file({ interests: "art|art|space|music" }), ctx);
+    expect(r.errors.map((e) => e.code)).toEqual(["bad_interests"]);
+    expect(r.warnings).toEqual([]);
+  });
+});
+
 describe("formula guard and round trip", () => {
   it.each(["=", "+", "-", "@", "\t", "\r"])("prefixes a cell starting with %j on export and removes it on import", (c) => {
     const value = `${c}SUM(A1)`;
@@ -152,7 +226,7 @@ describe("formula guard and round trip", () => {
 
   it("exports rows that validate back to the same rows", () => {
     const row = { ...validateProductRows(file({}), ctx).valid[0], id: EXISTING, sourceUrl: "https://oakpine.in/p/stacker", status: "published" };
-    const text = productsToCsv([{ ...row, brandId: BRAND }]);
+    const text = productsToCsv([{ ...row, occasions: row.occasions ?? [], brandId: BRAND }]);
     const again = validateProductRows(text, ctx);
     expect(again.errors).toEqual([]);
     const { line: _line, ...back } = again.valid[0] ?? { line: 0 };

@@ -288,8 +288,12 @@ export interface ImportRun {
   finished_at: Timestamp | null;
   id: Generated<string>;
   kind: string;
+  rows_created: Generated<number>;
   rows_ok: Generated<number>;
+  rows_unchanged: Generated<number>;
+  rows_updated: Generated<number>;
   status: Generated<string>;
+  warnings: Generated<Json>;
 }
 
 export interface InterestTag {

@@ -35,7 +35,8 @@ is listed with its line number (line 1 is the header, so the first product is li
 | `category` | for publishing | One slug from the list below. Blank imports, but the product cannot be published. | `building` |
 | `age_min_months` | for publishing | Whole months, `0 <= min < max <= 180`. Set both or leave both blank. | `24` |
 | `age_max_months` | for publishing | See above. 180 (15 years) is the open top end, so "ages 6+" is `72` to `180`. | `72` |
-| `interests` | no | Slugs from the list below, separated by `|`. The importer allows 10; **curators use at most 3**. | `dinosaurs|stories` |
+| `interests` | no | Slugs from the list below, separated by `|`. The importer allows 10; **curators use at most 3**, and more than 3 gets a warning (the row still imports). | `dinosaurs|stories` |
+| `occasions` | no | Slugs from the list below, separated by `|`, each once. Blank means none. Stored now; search does not use them yet (see below). | `birthday|festival` |
 | `material` | no | Up to 200 characters. **Filling it in means the product needs material evidence.** | (blank) |
 | `pieces` | no | Up to 200 characters. | `24 blocks` |
 | `availability_note` | no | Up to 200 characters. | `Ships in 5 days` |
@@ -46,6 +47,13 @@ is listed with its line number (line 1 is the header, so the first product is li
 An export has one more column, `status`, at the end. The importer ignores it, so an exported file can be edited and
 imported again.
 
+**Older files.** Files made before the `occasions` column (M1's template and exports) still import, and leave every
+product's occasions as they are. Those older forms are retired after the M2 staging acceptance; curators will be told
+before then. Use the current `product-template.csv` for new files.
+
+**The result.** A finished import reports `created N, updated N, unchanged N`, then any warnings with their line
+numbers. Warnings (for example more than 3 interests) never stop an import; errors stop the whole file.
+
 ### Allowed values
 
 These come from the database (`migrations/0003_vocabulary_seed.sql`). The importer rejects anything else. New values
@@ -54,16 +62,15 @@ need a developer and a new migration.
 - **Categories:** `building`, `pretend`, `art`, `books`, `outdoor`, `puzzles`, `music`, `stem`, `soft`, `sensory`.
 - **Interests:** `dinosaurs`, `animals`, `music`, `art`, `building`, `vehicles`, `space`, `nature`, `stories`,
   `pretend`.
+- **Occasions:** `birthday`, `festival`, `return_gift`.
 - **Age bands parents pick** (for choosing months): 0-2 years = 0-35, 3-5 = 36-71, 6-8 = 72-107, 9-12 = 108-155,
   13-14 = 156-179. A product shows for every band its months overlap.
 
 ### What the CSV cannot set
 
-- **Occasions (birthday, festival, return gift) cannot be set by CSV.** The database has a table for them, but in
-  M1 nothing reads it: search treats an occasion as "this is a gift", which uses the `giftable` column. When
-  occasion matching arrives (planned for early M2), **products imported before then will have no occasions and will
-  not match occasion searches** until a curator adds them. Setting occasions through the CSV, or an occasion editor,
-  is an early M2 task.
+- **Occasions are stored, but search does not use them yet.** Search still treats an occasion as "this is a gift",
+  which uses the `giftable` column. Occasion matching is a separate pre-launch task (decision D3) that needs the
+  owner's approval; when it arrives, the occasions you set now are what it matches. Set them as you curate.
 - **Budget caps cannot be set by CSV, because they are not stored per product.** Search compares the product's
   `price_inr` with the parent's budget. The parent picks Rs 500, 1,000, 2,000 or 5,000, or types an amount, which is
   rounded **down** to one of those four (so "under 1500" searches up to Rs 1,000). A correct price is all a product

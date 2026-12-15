@@ -4,7 +4,7 @@ One row per M2 behaviour. Each row names the automated test that checks it on ev
 confirms the deployed system and does not discover the logic for the first time. Rows are added by the task that
 builds the behaviour; a row with no test yet is marked **to do** with its task.
 
-**Status (2026-12-15): updated in M2-T03.** The T01, T01b and T03 rows have tests. Not yet run on staging,
+**Status (2026-12-15): updated in M2-T02.** The T01, T01b, T02 and T03 rows have tests. Not yet run on staging,
 which still needs the client's server, Google OAuth client and bucket (Q9, A1).
 
 ## How to run it
@@ -26,6 +26,7 @@ secret).
 | S8 | Google sign-in, sign-out (POST only), allowlist and role checks on every admin route | sign in as a curator, an approver and a non-staff account | **to do** (M2-T04, `auth.spec.ts`, `admin-roles.spec.ts`) | |
 | S12 | Admin writes are refused from another origin or without a JSON body; sessions end on revoke, expiry, 2 hours idle or removal from the allowlist; a role change applies on the next request | `curl` a write with `Origin: https://example.org`: 403 | `auth.spec.ts` "requireStaff" (Google sign-in itself is S8) | |
 | S13 | An encrypted backup uploads to the real bucket | `$C run --rm -e BACKUP_NOW=1 backup` with the default `BACKUP_SSE=AES256`; the object is listed as encrypted | Not locally: SeaweedFS refuses server-side encryption, so the local run used `BACKUP_SSE=none` (client checklist, "When the bucket is ready") | |
+| S14 | CSV: `occasions` column imported and exported; M1 files still import and leave occasions alone (until retired after this acceptance); more than 3 interests warns but imports; the result says created, updated, unchanged | import `examples/sample-products.csv`, then an export, then the export unchanged: `created 10`, then `unchanged 10` with no catalogue version change | `packages/core/test/csv.spec.ts` "occasions column and header forms", "more than 3 interests"; `backend/test/csv/import.spec.ts` "occasions column, header compatibility and result counts" (with the committed M1 export); `jobs.spec.ts` counts and warnings | |
 | S9 | Four-eyes approvals, with the owner override | approve own evidence as approver (refused), as owner with reason (allowed, one audit row) | **to do** (M2-T08) | |
 | S10 | Evidence downloads stream as attachments with `nosniff`, never buffered | `curl -sI` on `/files/<id>` with a staff cookie | **to do** (M2-T07) | |
 | S11 | Photo uploads: metadata removed, pixel limits, decompression bomb refused | upload the bomb fixture: 413 | **to do** (M2-T07) | |

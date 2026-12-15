@@ -988,9 +988,17 @@ CREATE TABLE public.import_run (
     created_by uuid,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     finished_at timestamp with time zone,
+    rows_created integer DEFAULT 0 NOT NULL,
+    rows_updated integer DEFAULT 0 NOT NULL,
+    rows_unchanged integer DEFAULT 0 NOT NULL,
+    warnings jsonb DEFAULT '[]'::jsonb NOT NULL,
     CONSTRAINT import_run_errors_check CHECK ((jsonb_typeof(errors) = 'array'::text)),
     CONSTRAINT import_run_kind_check CHECK ((kind = ANY (ARRAY['products'::text, 'sales'::text]))),
-    CONSTRAINT import_run_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'running'::text, 'done'::text, 'failed'::text])))
+    CONSTRAINT import_run_rows_created_check CHECK ((rows_created >= 0)),
+    CONSTRAINT import_run_rows_unchanged_check CHECK ((rows_unchanged >= 0)),
+    CONSTRAINT import_run_rows_updated_check CHECK ((rows_updated >= 0)),
+    CONSTRAINT import_run_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'running'::text, 'done'::text, 'failed'::text]))),
+    CONSTRAINT import_run_warnings_check CHECK ((jsonb_typeof(warnings) = 'array'::text))
 );
 
 --

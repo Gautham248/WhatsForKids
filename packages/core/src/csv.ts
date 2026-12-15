@@ -87,22 +87,31 @@ export function parseSalesCsv(text: string, d: Data): { rows: SaleReport[]; erro
 
 export const PRODUCT_HEADER = [
   "id", "brand", "source_url", "name", "price_inr", "price_as_of", "category", "age_min_months", "age_max_months",
-  "interests", "material", "pieces", "availability_note", "short_description", "giftable", "curator_boost",
+  "interests", "occasions", "material", "pieces", "availability_note", "short_description", "giftable", "curator_boost",
 ] as const;
 /** Export adds the read-only stage; import accepts and ignores it, so an export can be edited and re-imported. */
 export const PRODUCT_EXPORT_HEADER = [...PRODUCT_HEADER, "status"] as const;
+/**
+ * M1's forms, without `occasions` (plan 3.3). A file in one of them still imports and leaves every product's
+ * occasions as they are. These forms are retired after the M2 staging acceptance, with notice to the curators.
+ */
+export const LEGACY_PRODUCT_HEADER = PRODUCT_HEADER.filter((h) => h !== "occasions");
+export const LEGACY_PRODUCT_EXPORT_HEADER = [...LEGACY_PRODUCT_HEADER, "status"];
+const PRODUCT_HEADERS: readonly (readonly string[])[] = [PRODUCT_HEADER, PRODUCT_EXPORT_HEADER, LEGACY_PRODUCT_HEADER, LEGACY_PRODUCT_EXPORT_HEADER];
 export const CSV_MAX_ROWS = 500;
 export const CSV_MAX_BYTES = 2 * 1024 * 1024;
 /** 180 months (15 years): the open top end the catalogue already uses ("ages 6+" is 72-180); above every band. */
 const MAX_AGE_MONTHS = 180;
 const MAX_INTERESTS = 10;
+/** The curation rule (curation guide): more than this is a warning, not an error, so the import still runs. */
+export const CURATION_MAX_INTERESTS = 3;
 const MAX_PAISE = 2_147_483_647;
 
 export type CsvErrorCode =
   | "bad_header" | "file_too_large" | "too_many_rows" | "wrong_column_count" | "missing_value"
   | "unknown_id" | "unknown_brand" | "ambiguous_brand" | "bad_url" | "host_mismatch" | "duplicate_url" | "bad_price"
-  | "bad_date" | "unknown_category" | "unknown_interest" | "bad_interests" | "bad_age" | "too_long" | "bad_boolean"
-  | "bad_boost"
+  | "bad_date" | "unknown_category" | "unknown_interest" | "bad_interests" | "unknown_occasion" | "bad_occasions"
+  | "bad_age" | "too_long" | "bad_boolean" | "bad_boost"
   | "unknown_product" | "product_brand_mismatch" | "bad_amount" | "duplicate_order_ref";
 
 /** Fixed text per code: an error never repeats a cell's value, so a report holds no more than the file itself. */
@@ -123,6 +132,8 @@ export const CSV_ERROR_MESSAGES: Record<CsvErrorCode, string> = {
   unknown_category: "not a category slug",
   unknown_interest: "not an interest slug",
   bad_interests: `at most ${MAX_INTERESTS} interests, each once`,
+  unknown_occasion: "not an occasion slug",
+  bad_occasions: "each occasion at most once",
   bad_age: `whole months, 0 <= min < max <= ${MAX_AGE_MONTHS}, or both blank`,
   too_long: "longer than allowed",
   bad_boolean: "must be true, false or blank",
@@ -136,10 +147,19 @@ export const CSV_ERROR_MESSAGES: Record<CsvErrorCode, string> = {
 export type CsvError = { line: number; column: string; code: CsvErrorCode; message: string };
 const err = (line: number, column: string, code: CsvErrorCode): CsvError => ({ line, column, code, message: CSV_ERROR_MESSAGES[code] });
 
+/** A warning is reported with the result but does not stop the import (plan 3.5). Fixed text, like errors. */
+export type CsvWarningCode = "many_interests";
+export const CSV_WARNING_MESSAGES: Record<CsvWarningCode, string> = {
+  many_interests: `more than ${CURATION_MAX_INTERESTS} interests: the curation guide allows at most ${CURATION_MAX_INTERESTS}`,
+};
+export type CsvWarning = { line: number; column: string; code: CsvWarningCode; message: string };
+const warn = (line: number, column: string, code: CsvWarningCode): CsvWarning => ({ line, column, code, message: CSV_WARNING_MESSAGES[code] });
+
 export type CsvBrand = { id: string; name: string; url: string };
 export type ProductCsvContext = {
   categories: ReadonlySet<string>;
   interests: ReadonlySet<string>;
+  occasions: ReadonlySet<string>;
   brands: readonly CsvBrand[];
   /** Existing products: id -> source_url. */
   products: ReadonlyMap<string, string>;
@@ -158,6 +178,8 @@ export type ProductRow = {
   ageMinMonths: number | null;
   ageMaxMonths: number | null;
   interests: string[];
+  /** null: the file has no occasions column (a legacy form), so the product's occasions are left as they are. */
+  occasions: string[] | null;
   material: string;
   pieces: string;
   availabilityNote: string;
@@ -201,25 +223,34 @@ const onBrandSite = (host: string, brandUrl: string) => {
 };
 const wholeNumber = (s: string) => (/^\d{1,4}$/.test(s) ? Number(s) : null);
 
-/** Splits the file into header and data rows, with the file-level checks (size, row count, header). */
-const gridOf = (text: string, header: readonly string[], alsoAccept: readonly string[] = header) => {
-  if (new TextEncoder().encode(text).length > CSV_MAX_BYTES) return { errors: [err(1, "", "file_too_large")], rows: [] };
+/**
+ * Splits the file into header and data rows, with the file-level checks (size, row count, header). The header must be
+ * exactly one of `accepted`; `head` is the one it matched, so columns are found by name.
+ */
+const gridOf = (text: string, accepted: readonly (readonly string[])[]) => {
+  if (new TextEncoder().encode(text).length > CSV_MAX_BYTES) return { errors: [err(1, "", "file_too_large")], rows: [], head: [] };
   const grid = parseCsv(text.replace(/^\uFEFF/, ""));
   const head = (grid[0] ?? []).map((h) => h.trim().toLowerCase());
   const same = (want: readonly string[]) => head.length === want.length && want.every((h, i) => head[i] === h);
-  if (!same(header) && !same(alsoAccept)) return { errors: [err(1, "", "bad_header")], rows: [] };
-  if (grid.length - 1 > CSV_MAX_ROWS) return { errors: [err(1, "", "too_many_rows")], rows: [] };
-  return { errors: [] as CsvError[], rows: grid.slice(1), width: head.length };
+  if (!accepted.some(same)) return { errors: [err(1, "", "bad_header")], rows: [], head };
+  if (grid.length - 1 > CSV_MAX_ROWS) return { errors: [err(1, "", "too_many_rows")], rows: [], head };
+  return { errors: [] as CsvError[], rows: grid.slice(1), head, width: head.length };
 };
 
 /**
  * Validates a catalogue CSV. Every row is checked and every error reported; the caller writes nothing unless
- * `errors` is empty (plan 8.2). Line numbers count the header as line 1. The status column, if present, is ignored.
+ * `errors` is empty (plan 8.2). Warnings never stop an import. Line numbers count the header as line 1. The status
+ * column, if present, is ignored.
  */
-export const validateProductRows = (text: string, ctx: ProductCsvContext): { valid: ProductRow[]; errors: CsvError[] } => {
-  const file = gridOf(text, PRODUCT_HEADER, PRODUCT_EXPORT_HEADER);
-  if (file.errors.length) return { valid: [], errors: file.errors };
+export const validateProductRows = (
+  text: string,
+  ctx: ProductCsvContext,
+): { valid: ProductRow[]; errors: CsvError[]; warnings: CsvWarning[] } => {
+  const file = gridOf(text, PRODUCT_HEADERS);
+  if (file.errors.length) return { valid: [], errors: file.errors, warnings: [] };
+  const hasOccasions = file.head.includes("occasions");
   const errors: CsvError[] = [];
+  const warnings: CsvWarning[] = [];
   const valid: ProductRow[] = [];
   const urlOwner = new Map([...ctx.products].map(([id, url]) => [url, id]));
   const seenUrls = new Map<string, number>();
@@ -228,7 +259,7 @@ export const validateProductRows = (text: string, ctx: ProductCsvContext): { val
     const line = i + 2;
     if (raw.length !== file.width) return void errors.push(err(line, "", "wrong_column_count"));
     // Spaces around a value are dropped; tabs and line breaks are data (so an export re-imports unchanged).
-    const cell = (col: (typeof PRODUCT_HEADER)[number]) => unguardCell(raw[PRODUCT_HEADER.indexOf(col)] ?? "").replace(/^ +| +$/g, "");
+    const cell = (col: (typeof PRODUCT_HEADER)[number]) => unguardCell(raw[file.head.indexOf(col)] ?? "").replace(/^ +| +$/g, "");
     const before = errors.length;
     const bad = (column: string, code: CsvErrorCode) => void errors.push(err(line, column, code));
     const long = (col: (typeof PRODUCT_HEADER)[number], max: number) => {
@@ -283,6 +314,12 @@ export const validateProductRows = (text: string, ctx: ProductCsvContext): { val
     const interests = interestText === "" ? [] : interestText.split("|").map((x) => x.trim());
     if (interests.some((x) => !ctx.interests.has(x))) bad("interests", "unknown_interest");
     else if (interests.length > MAX_INTERESTS || new Set(interests).size !== interests.length) bad("interests", "bad_interests");
+    else if (interests.length > CURATION_MAX_INTERESTS) warnings.push(warn(line, "interests", "many_interests"));
+
+    const occasionText = hasOccasions ? cell("occasions") : "";
+    const occasions = !hasOccasions ? null : occasionText === "" ? [] : occasionText.split("|").map((x) => x.trim());
+    if (occasions?.some((x) => !ctx.occasions.has(x))) bad("occasions", "unknown_occasion");
+    else if (occasions && new Set(occasions).size !== occasions.length) bad("occasions", "bad_occasions");
 
     const material = long("material", 200);
     const pieces = long("pieces", 200);
@@ -299,21 +336,21 @@ export const validateProductRows = (text: string, ctx: ProductCsvContext): { val
     valid.push({
       line, id, brandId: brand.id, sourceUrl, name, pricePaise, priceAsOf, category,
       ageMinMonths: bothBlank ? null : ageMin, ageMaxMonths: bothBlank ? null : ageMax,
-      interests, material, pieces, availabilityNote, shortDescription,
+      interests, occasions, material, pieces, availabilityNote, shortDescription,
       giftable: giftText === "true", curatorBoost: boost ?? 0,
     });
   });
-  return { valid: errors.length ? [] : valid, errors };
+  return { valid: errors.length ? [] : valid, errors, warnings };
 };
 
-export type ProductExportRow = Omit<ProductRow, "line" | "id"> & { id: string; status: string };
+export type ProductExportRow = Omit<ProductRow, "line" | "id" | "occasions"> & { id: string; occasions: string[]; status: string };
 /** The export file (header + rows, in the order given). Re-importing it unchanged changes nothing. */
 export const productsToCsv = (rows: readonly ProductExportRow[]): string =>
   toCsv([
     [...PRODUCT_EXPORT_HEADER],
     ...rows.map((r) => [
       r.id, r.brandId, r.sourceUrl, r.name, paiseToRupees(r.pricePaise), r.priceAsOf, r.category ?? "",
-      r.ageMinMonths ?? "", r.ageMaxMonths ?? "", [...r.interests].sort().join("|"), r.material, r.pieces,
+      r.ageMinMonths ?? "", r.ageMaxMonths ?? "", [...r.interests].sort().join("|"), [...r.occasions].sort().join("|"), r.material, r.pieces,
       r.availabilityNote, r.shortDescription, r.giftable ? "true" : "false", r.curatorBoost, r.status,
     ]),
   ]) + "\n";
@@ -334,7 +371,7 @@ export type SalesCsvContext = {
 export type SalesRow = { line: number; soldOn: string; brandId: string; productId: string; orderRef: string; amountPaise: number };
 
 export const validateSalesRows = (text: string, ctx: SalesCsvContext): { valid: SalesRow[]; errors: CsvError[] } => {
-  const file = gridOf(text, SALES_HEADER);
+  const file = gridOf(text, [SALES_HEADER]);
   if (file.errors.length) return { valid: [], errors: file.errors };
   const errors: CsvError[] = [];
   const valid: SalesRow[] = [];

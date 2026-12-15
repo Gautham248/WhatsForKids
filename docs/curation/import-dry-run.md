@@ -71,6 +71,9 @@ Output:
     [import]: queued run f933327d-b8b9-4ccd-81cc-ac2b4afff902; waiting for the worker
     [import]: done, 10 rows applied
 
+(Recorded with M1. Since M2-T02 the last line reads `[import]: done, created 10, updated 0, unchanged 0`, and the
+sample file has an `occasions` column; this run has not been repeated with the new wording.)
+
 The 10 products are in the `discovered` stage and parents see none of them (`product_visible` has 0 rows). The
 publish checks for one of them show what the CSV covers and what waits for M2:
 

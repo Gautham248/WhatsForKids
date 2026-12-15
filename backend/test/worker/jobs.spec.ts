@@ -2,6 +2,7 @@
 // catalogue at T0, with a fake CDN and an in-memory object store; and one run through a real pg-boss instance.
 
 import { fixedClock } from '@wfk/core/clock';
+import { parseCsv, PRODUCT_EXPORT_HEADER, toCsv } from '@wfk/core/csv';
 import { makeSeed } from '@wfk/core/demo-data/seed';
 import pg from 'pg';
 import { PgBoss } from 'pg-boss';
@@ -19,6 +20,7 @@ import { captureLogs } from '@/src/log';
 import { createRuntime, type Runtime } from '@/src/runtime';
 import type { ObjectStore } from '@/src/storage';
 import { setUpWorker } from '@/worker/setup';
+import { resultLine } from '@/scripts/import-cli';
 import { createTestDb, type TestDb } from '../helpers/test-db';
 
 const T0 = new Date('2026-12-01T06:30:00.000Z');
@@ -112,12 +114,46 @@ describe('csv.import and sales.import', () => {
     expect(files.size).toBe(n);
   });
 
-  it('applies a good file and records rows_ok', async () => {
+  it('applies a good file and records rows_ok and the created / updated / unchanged counts (M2-T02)', async () => {
     const { runId } = await queue('products', await exportProductsCsv(runtime.db));
     expect(await runImport(runtime.db, memoryStore, runId, T0)).toMatchObject({ status: 'done' });
-    const [run] = await q<{ status: string; rows_ok: number; errors: unknown[] }>('SELECT status, rows_ok, errors FROM import_run WHERE id = $1', [runId]);
-    expect(run).toMatchObject({ status: 'done', errors: [] });
+    const [run] = await q<{ status: string; rows_ok: number; rows_created: number; rows_updated: number; rows_unchanged: number; errors: unknown[] }>(
+      'SELECT status, rows_ok, rows_created, rows_updated, rows_unchanged, errors FROM import_run WHERE id = $1',
+      [runId]
+    );
+    expect(run).toMatchObject({ status: 'done', errors: [], rows_created: 0, rows_updated: 0 });
     expect(run?.rows_ok).toBeGreaterThan(100);
+    expect(run?.rows_unchanged).toBe(run?.rows_ok);
+  });
+
+  it('stores warnings (line, column, code, fixed message; never a value) and still applies the file', async () => {
+    const [p] = await q<{ id: string }>('SELECT id FROM product ORDER BY id LIMIT 1');
+    const text = await exportProductsCsv(runtime.db);
+    const col = PRODUCT_EXPORT_HEADER.indexOf('interests');
+    const edited = `${toCsv(parseCsv(text).filter((r) => r.length > 1).map((r) => (r[0] === p?.id ? r.map((c, i) => (i === col ? 'art|space|music|animals' : c)) : r)))}\n`;
+    const { runId } = await queue('products', edited);
+    expect(await runImport(runtime.db, memoryStore, runId, T0)).toMatchObject({ status: 'done' });
+    const [run] = await q<{ rows_updated: number; warnings: { line: number; column: string; code: string; message: string }[] }>(
+      'SELECT rows_updated, warnings FROM import_run WHERE id = $1',
+      [runId]
+    );
+    expect(run?.rows_updated).toBe(1);
+    expect(run?.warnings).toContainEqual({ line: expect.any(Number), column: 'interests', code: 'many_interests', message: expect.any(String) });
+    expect(JSON.stringify(run?.warnings)).not.toContain('animals');
+  });
+
+  it('a sales import counts its inserted rows as created', async () => {
+    const [p] = await q<{ id: string; brand_id: string }>('SELECT id, brand_id FROM product ORDER BY id LIMIT 1');
+    const { runId } = await queue('sales', `date,brand_id,product_id,order_ref,amount_inr\n2026-11-30,${p?.brand_id},${p?.id},T02-ORDER-1,499\n`);
+    expect(await runImport(runtime.db, memoryStore, runId, T0)).toMatchObject({ status: 'done' });
+    expect(await q('SELECT rows_ok, rows_created, rows_updated, rows_unchanged, warnings FROM import_run WHERE id = $1', [runId])).toEqual([
+      { rows_ok: 1, rows_created: 1, rows_updated: 0, rows_unchanged: 0, warnings: [] }
+    ]);
+  });
+
+  it('the CLI prints what the import did (finding M2F2)', () => {
+    expect(resultLine('products', { rows_created: 1, rows_updated: 2, rows_unchanged: 225 })).toBe('created 1, updated 2, unchanged 225');
+    expect(resultLine('sales', { rows_created: 4, rows_updated: 0, rows_unchanged: 0 })).toBe('inserted 4');
   });
 
   it('records every error of a bad file, with no cell values, and writes nothing', async () => {

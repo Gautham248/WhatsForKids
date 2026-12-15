@@ -81,7 +81,7 @@ So the useful work now is: choose products, fill in the sheet, and collect the e
 
 | Error code | Meaning | Fix |
 | --- | --- | --- |
-| `bad_header` | The first row is not exactly the template header | Copy the header from `product-template.csv` |
+| `bad_header` | The first row is not exactly the template header (or M1's older form, accepted until the M2 staging acceptance) | Copy the header from `product-template.csv` |
 | `file_too_large` / `too_many_rows` | Over 2 MB or 500 rows | Split the file |
 | `wrong_column_count` | The row has more or fewer cells than the header | A comma inside a value needs the whole value in double quotes |
 | `missing_value` | A required cell is empty | Fill it in |
@@ -94,6 +94,8 @@ So the useful work now is: choose products, fill in the sheet, and collect the e
 | `bad_date` | Not `YYYY-MM-DD`, or in the future | Write `2026-12-10`, not `10/12/2026` |
 | `unknown_category` / `unknown_interest` | Not in the allowed list | Use a slug from `README.md` |
 | `bad_interests` | More than 10 interests, or one repeated | Keep at most 3, each once |
+| `unknown_occasion` / `bad_occasions` | Not `birthday`, `festival` or `return_gift`, or one repeated | Use those slugs, each once |
+| `many_interests` (a **warning**, not an error) | More than 3 interests; the row is still imported | Trim to the 3 a parent would name, then import the file again |
 | `bad_age` | Not whole months with `0 <= min < max <= 180` | Check the order and the units (months, not years) |
 | `too_long` | Over the length limit | Shorten it |
 | `bad_boolean` | `giftable` is not `true`, `false` or blank | Write `true` or `false` |

@@ -222,6 +222,10 @@ open it:
 - **Data entry:** a new optional CSV column `occasions` (slugs separated by `|`, from `occasion`) and an occasion
   picker in the product editor. Both write `product_occasion`. The export gains the column; old files without it
   still import (the header check accepts both forms for one release, then the old one is retired with notice).
+  *As built (T02):* the column sits after `interests`; four headers are accepted (new and M1, each with or without
+  `status`), and columns are read by name. A file without the column leaves every product's occasions as they are;
+  a blank cell clears them. The two M1 forms are retired after the M2 staging acceptance, with notice to the
+  curators.
 - **Search:** today nothing reads `product_occasion`; an occasion query is treated as a gift query (`giftable`).
   Making search *match* occasions changes what parents see and breaks parity with the demo (the demo's products have
   no occasions). *Recommended:* M2 stores occasions only; matching is a separate, approved change with its own
@@ -232,7 +236,8 @@ open it:
 
 Decided (D2): four-eyes at launch, enforced in SQL, with an owner override for emergencies.
 
-Migration `0023`: one `BEFORE UPDATE` trigger function, attached to `evidence`, `editorial_profile` and
+Migration `0024` (renumbered from `0023`, which T02 took for the import counts; the comment in the applied
+`0021` still says 0023): one `BEFORE UPDATE` trigger function, attached to `evidence`, `editorial_profile` and
 `reason_line`, fires when a row moves to approved (`evidence.status`, `editorial_profile.state` or
 `reason_line.approved_at` going from empty to set). The approver is the row's own column (`evidence.approver_id`,
 `editorial_profile.approved_by`, `reason_line.approved_by`); the preparer is `asset.uploaded_by` for evidence,
@@ -278,6 +283,9 @@ Schema tests (`staff.spec.ts`), run as the app role:
 - An importer **warning** (not an error) when a row has more than 3 interests; the import still runs, and the screen
   and CLI list the lines.
 - The result line says `created N, updated N, unchanged N` instead of "N rows applied" (finding M2F2).
+- *As built (T02):* the counts were computed but not kept (`import_run` had only `rows_ok`), and warnings had
+  nowhere to go, so migration `0023_import_counts.sql` adds `rows_created`, `rows_updated`, `rows_unchanged` and
+  `warnings` to `import_run` (`rows_ok` stays their total). A sales import reports `inserted N`.
 
 ---
 
@@ -508,13 +516,13 @@ used for the sums in section 9.2.
 | --- | --- | --- | --- | --- | --- | --- |
 | M2-T01 | Migration `0021`: `staff_session`, `staff_allowlist`, audit log append-only triggers and `txid` column, session settings, `asset.storage_key` comment; acceptance doc | `migrations/0021_staff_auth.sql`, `backend/test/schema/staff.spec.ts`, `docs/acceptance/m2-acceptance.md` | — | M (4) | `test:schema`; checksums; dump check | 2, 11 |
 | M2-T01b | Database role split (section 5.1): `wfk_app` with per-table grants (owner = the existing migration user), pg-boss installed by migrate, second secret, test harness on two roles, runbook | `migrations/0022_roles.sql`, `backend/scripts/db.ts`, `backend/worker/index.ts`, `backend/scripts/import-cli.ts`, `backend/test/helpers/test-db.ts`, `docker/compose.yml`, `docs/runbooks/deploy.md` | T01 | M (4) | `staff.spec.ts` role cases; all suites green as `wfk_app` | 2, 11 |
-| M2-T02 | Occasions in CSV (import, export, header compatibility) and >3 interests warning; result counts wording | `packages/core/src/csv.ts`, `backend/src/csv/products.ts`, `backend/scripts/import-cli.ts`, `docs/curation/*` | — | M (3) | core and backend CSV tests; round trip | 12 |
+| M2-T02 | Occasions in CSV (import, export, header compatibility) and >3 interests warning; result counts wording | `packages/core/src/csv.ts`, `backend/src/csv/products.ts`, `backend/scripts/import-cli.ts`, `backend/src/jobs/import-run.ts`, `migrations/0023_import_counts.sql`, `docs/curation/*`; tests in core and backend CSV, worker jobs, `staff.spec.ts` column grants | — | M (3) | core and backend CSV tests; round trip | 12 |
 | M2-T03 | `requireStaff`, audit helper, Origin check, dev-only sign-in | `backend/src/auth/*`, `backend/src/audit.ts`, `backend/app/api/auth/dev/route.ts`, `backend/src/config.ts`, `backend/src/http.ts`; tests `auth.spec.ts`, `admin-roles.spec.ts`, `startup.spec.ts`, `config.spec.ts` | T01 | M (4) | `admin-roles.spec.ts` skeleton; dev sign-in 404 and startup cases | 2 |
 | M2-T04 | Google sign-in (D1: own flow, `jose` for token checks, JWKS through egress), staff sessions, POST-only sign-out, `staff:add` command | `backend/src/auth/google.ts`, `backend/app/api/auth/google/**`, `backend/app/api/auth/signout/route.ts`, `backend/scripts/staff-add.ts`, `providers.md`, `backend/src/providers.ts` | T03, A1 | L (6) | `auth.spec.ts` | 10 |
 | M2-T05 | Admin layout, pipeline board, stage moves | `backend/app/(staff)/admin/**`, `backend/app/api/admin/stages/route.ts` | T03 | M (4) | `admin-catalogue.spec.ts` | 4 |
 | M2-T06 | Product editor: details, interests, occasions, profile drafts, reason lines, route, gate view, publish | same, `backend/app/api/admin/products/[id]/route.ts` | T05 | L (9) | `admin-catalogue.spec.ts`; gate message shown | 3, 4, 5, 6, 7 |
 | M2-T07 | Assets: upload, streamed `/files/:assetId` with attachment and `nosniff` headers, photo re-encode with `sharp` and pixel limits, standalone build check for `@img/*`, orphan job | `backend/src/storage.ts`, `backend/app/api/admin/assets/route.ts`, `backend/app/files/[assetId]/route.ts`, `docker/web.Dockerfile` | T03, T14 | M (5) | `assets.spec.ts` | 9 |
-| M2-T08 | Evidence and approvals, four-eyes migration `0023` with the owner override (D2, section 3.4) | `migrations/0023_four_eyes.sql`, editor routes | T06, T07, T01b | M (4) | `staff.spec.ts`, `admin-catalogue.spec.ts` | 4 |
+| M2-T08 | Evidence and approvals, four-eyes migration `0024` with the owner override (D2, section 3.4) | `migrations/0024_four_eyes.sql`, editor routes | T06, T07, T01b | M (4) | `staff.spec.ts`, `admin-catalogue.spec.ts` | 4 |
 | M2-T09 | Brands and authorisations screen; retire `brands.sql` to a fallback | `backend/app/(staff)/admin/brands/page.tsx`, `docs/curation/brands.sql` | T07 | S (2) | API tests | 7 |
 | M2-T10 | CSV screen, events and metrics, ops and spend, staff and sessions, audit log screens | `backend/app/(staff)/admin/**` | T05 | L (8) | API tests; privacy canary | 2, 6 |
 | M2-T11 | F23: pill-tap cap and per-address limit read from `ops_setting` | `packages/core/src/chat.ts`, `backend/src/turn/handle.ts` | — | S (1) | core test; demo suites unchanged | — |
@@ -573,6 +581,9 @@ or the M1 findings that later became work. This estimate rests on these assumpti
 | `backend/app/api/auth/dev/route.ts` | Created in T03: dev and ci only sign-in |
 | `backend/test/api/auth.spec.ts` | Created in T03 (dev sign-in, requireStaff, audit); Google sign-in tests join in T04 |
 | `backend/test/api/admin-roles.spec.ts` | Created in T03 as a skeleton; checks every admin route once T05 adds them |
+| `migrations/0023_import_counts.sql` | Created in T02: import run counts and warnings |
+| `backend/test/csv/fixtures/m1-export.csv` | Created in T02: M1's export of five demo products, written by M1's code (header compatibility test) |
+| `backend/src/jobs/import-run.ts` | Store the counts and warnings (T02) |
 | `packages/core/src/csv.ts` | `occasions` column, >3 interests warning (T02) |
 | `packages/core/src/chat.ts` | Pill-tap cap from context instead of the constant 40 (T11) |
 | `backend/src/csv/products.ts` | Write and export `product_occasion` (T02) |
@@ -602,7 +613,7 @@ or the M1 findings that later became work. This estimate rests on these assumpti
 
 | File | Purpose |
 | --- | --- |
-| `migrations/0023_four_eyes.sql` | Approval triggers and the owner override (T08) |
+| `migrations/0024_four_eyes.sql` | Approval triggers and the owner override (T08) |
 | `backend/src/auth/google.ts` | Google sign-in and token checks |
 | `backend/app/api/auth/google/start/route.ts` | Sign-in start |
 | `backend/app/api/auth/google/callback/route.ts` | Sign-in callback |

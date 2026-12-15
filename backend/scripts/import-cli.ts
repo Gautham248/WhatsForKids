@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { PgBoss } from 'pg-boss';
+import type { CsvWarning } from '@wfk/core/csv';
 import type { ImportKind, ImportError } from '@/src/jobs/import-run';
 import { queueImport } from '@/src/jobs/queue-import';
 import { bootOrExit } from '@/src/startup';
@@ -10,6 +11,16 @@ import { bootOrExit } from '@/src/startup';
 const WAIT_MS = 5 * 60_000;
 const POLL_MS = 1_000;
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Plan 3.5 (finding M2F2): what the import did, not only how many rows it touched. */
+export const resultLine = (kind: ImportKind, run: { rows_created: number; rows_updated: number; rows_unchanged: number }) =>
+  kind === 'sales' ? `inserted ${run.rows_created}` : `created ${run.rows_created}, updated ${run.rows_updated}, unchanged ${run.rows_unchanged}`;
+
+const printWarnings = (warnings: readonly CsvWarning[]) => {
+  if (!warnings.length) return;
+  console.info(`[import]: ${warnings.length} warning(s); the import still runs:`);
+  for (const w of warnings) console.info(`[import]:   line ${w.line} ${w.column}: ${w.code} (${w.message})`);
+};
 
 export const runImportCli = async (kind: ImportKind) => {
   const { values } = parseArgs({ options: { file: { type: 'string' }, by: { type: 'string' } } });
@@ -44,11 +55,12 @@ export const runImportCli = async (kind: ImportKind) => {
     while (Date.now() < deadline) {
       const run = await runtime.db
         .selectFrom('import_run')
-        .select(['status', 'rows_ok', 'errors'])
+        .select(['status', 'rows_created', 'rows_updated', 'rows_unchanged', 'errors', 'warnings'])
         .where('id', '=', queued.runId)
         .executeTakeFirstOrThrow();
+      if (run.status === 'done' || run.status === 'failed') printWarnings(run.warnings as CsvWarning[]);
       if (run.status === 'done') {
-        console.info(`[import]: done, ${run.rows_ok} rows applied`);
+        console.info(`[import]: done, ${resultLine(kind, run)}`);
         return;
       }
       if (run.status === 'failed') {
