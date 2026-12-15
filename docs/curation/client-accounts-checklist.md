@@ -24,6 +24,13 @@ Every provider here is also listed, with the data it receives, in `providers.md`
 | 9 | Email sender for alerts | When alert emails are built (not in M1 code yet) | A sending domain or address for alert emails | SMTP or API credentials, written to the server only | |
 | 10 | Vercel (optional) | The clickable demo only | A project for the demo | Member access | |
 
+## When the bucket is ready (row 4)
+
+- [ ] Test an encrypted backup on the real bucket: `$C run --rm -e BACKUP_NOW=1 backup` with the default
+  `BACKUP_SSE=AES256`, then check the object is listed as encrypted. Not yet proven: SeaweedFS, used for local
+  checks, refuses server-side encryption, so the local run used `BACKUP_SSE=none`. If the provider refuses it too,
+  agree with the client whether to rely on the provider's default encryption at rest instead.
+
 ## Questions for Anthropic before the model is switched on
 
 Send these from the client's organisation account (decision Q7). Write the answers into `providers.md`, items A1 to
