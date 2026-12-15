@@ -1,0 +1,53 @@
+# Reverse proxy in front of the web container (plan 3, 6.2, 11.6). TLS is Caddy's own (ACME); Cloudflare sits in front.
+# SITE_ADDRESS: the public hostname (staging.<domain> or <domain>). Requests from outside Cloudflare's ranges are
+# dropped, which is what makes the CF-Connecting-IP header trustworthy for the per-IP limit.
+
+import /etc/caddy/cloudflare-ips.caddy
+
+{
+	admin off
+	# Certificates from Let's Encrypt only (Caddy's default ACME directory), so providers.md names one issuer.
+	cert_issuer acme
+}
+
+{$SITE_ADDRESS} {
+	import cloudflare_only
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		# M1 serves JSON, images and redirects only; pages (M2) set their own CSP.
+		Content-Security-Policy "default-src 'none'; frame-ancestors 'none'"
+		-Server
+		-X-Powered-By
+	}
+
+	request_body {
+		max_size 3MB
+	}
+
+	reverse_proxy web:3100 {
+		health_uri /api/health
+		health_interval 30s
+	}
+
+	# Access log without anything personal (hard constraint 1, plan 7.4): the query string is cut from the URI, and
+	# client addresses, request headers (cookies, user agent, referrer) and response headers (Set-Cookie) are dropped.
+	log {
+		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp \?.*$ ""
+				request>headers delete
+				request>remote_ip delete
+				request>remote_port delete
+				request>client_ip delete
+				request>tls delete
+				resp_headers delete
+				user_id delete
+			}
+		}
+	}
+}

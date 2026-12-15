@@ -5,7 +5,7 @@ Each experiment lists the files to touch and how to know it worked. Always finis
 
 ## A. Parser (highest value; the real work is dictionaries and tests)
 
-**A1. Golden set harness.** Create `scripts/golden.ts` with ~50 cases first, grow to ~200:
+**A1. Golden set harness.** *Done: `scripts/golden.ts`, 246 cases, `npm run test:golden`.* Create `scripts/golden.ts` with ~50 cases first, grow to ~200:
 
 ```ts
 { text: "5yo, loves lego, budget around 1.5k", expect: { age: "3-5", budget: 1000, interests: ["building"] } }
@@ -16,42 +16,55 @@ Each experiment lists the files to touch and how to know it worked. Always finis
 Run `rulesParse` (and `llmParse` when `needsLlm`) and report per-slot accuracy plus "% needing model".
 Goal: model share <= ~20% of typed turns.
 
-**A2. Number formats.** Add `1.5k`, `2k`, `Rs.1,500/-`, `two thousand`, `18mo`, `class 2`, `std 3` to
+**A2. Number formats.** *Done (normaliser in `lib/parser.ts`).* Add `1.5k`, `2k`, `Rs.1,500/-`, `two thousand`, `18mo`, `class 2`, `std 3` to
 `budgetFrom` / `ageFrom` (and `llmParse` for words). Cases in the golden set first.
 
-**A3. Negations / exclusions.** "not noisy", "no screens", "nothing with batteries". Add `exclude?: string[]`
+**A3. Negations / exclusions.** *Detection done (`Parse.excluded`, the reply says what is left out); filtering in `rank.ts` is still open.* "not noisy", "no screens", "nothing with batteries". Add `exclude?: string[]`
 to `Slots`, detect negation scope in `rulesParse`, and apply in `rank.ts` `candidates()`. Needs a new
-curated field on products (for example `noisy`), so decide the vocabulary first and update `schema.sql`.
+curated field on products (for example `noisy`), so decide the vocabulary first and add it in a new migration.
 
-**A4. Conflicts.** Two ages in one message ("4 and 9 year olds"): set `Parse.conflicts`, have `runTurn`
+**A4. Conflicts.** *Done.* Two ages in one message ("4 and 9 year olds"): set `Parse.conflicts`, have `runTurn`
 ask "Which child is this for?" with two pills. Never guess.
 
-**A5. Confidence.** Add low-confidence flags for life-stage words and "budget-ish" words; echo back low
+**A5. Confidence.** *Done (`Parse.confidence`, echoed in the reply).* Add low-confidence flags for life-stage words and "budget-ish" words; echo back low
 confidence slots as a confirmation pill.
 
-**A6. Real model.** Replace `llmParse` with an API call returning strict JSON; validate with the same
+**A6. Real model.** *Done behind the Ops switch "Parser model: Real" (`app/api/parse/route.ts`); simulated stays the default.* Replace `llmParse` with an API call returning strict JSON; validate with the same
 vocabularies; keep the simulated version behind `ops.llmDisabled`/an env flag for the demo. Check: injection
 text yields only valid slots; timeout falls back to rules and asks the one missing question.
 
 ## B. Ranking
 
-**B1. Weight tuning.** Edit weights in `score()` (`lib/rank.ts`). Use the Inspector to compare score parts.
+B1 to B4 now have a harness: `npm run test:ranking` (`scripts/ranking-eval.ts`) runs 48 labelled cases from
+`scripts/ranking-cases.ts` against the synthetic catalogue at clock offsets 0, +10 and +26, fails on any hard
+property (filters, hidden products, diversity caps, boundaries, sponsored rules, no dead ends) and reports
+the provisional ones (reason-tag priority, interest overlap, repeat reordering, top-5 impression share,
+zero-result share). The synthetic catalogue is dummy data: use it to test mechanics, not to settle weights.
+
+**B1. Weight tuning.** All weights live in `RANK_WEIGHTS` (`lib/rank.ts`). Try a set without editing code:
+`npx tsx scripts/ranking-eval.ts --compare '{"interest":25,"gift":15}'` prints every query whose top 3 changes.
+On the synthetic catalogue interest 15 → 25 changes none, because the filters decide most results. Use the
+Inspector to compare score parts.
 Check no gender or protected-class logic creeps in.
 
 **B2. Occasion filter.** Make `occasion` actually affect results (e.g. return gifts under a price, or
-`product_occasion`). Add to `candidates()` and `slotKey`; add seed data.
+`product_occasion`). Add to `candidates()` and `slotKey`; add seed data. The `gift` cases in
+`scripts/ranking-cases.ts` (birthday, return gift, festival) are the place to add expectations first.
 
 **B3. Diversity limits.** Change max-per-brand/category (default 2) and see how many results survive on thin
-slices; consider relaxing before showing "no match".
+slices; consider relaxing before showing "no match". `--compare '{"maxPerBrand":3}'` shows the effect; the
+`brand-building-4-wide` case shows the cap cutting a 12-slot list for "3-5 building" to 5 results, because one
+brand holds 7 of that cell's products.
 
 **B4. Cache behaviour.** Watch HIT/MISS in the Inspector; confirm `catalogueVersion` bumps invalidate after
 publish, price approval and evidence change, and that "already shown" demotion does not pollute the shared
-cache.
+cache. A weights override adds `:w<fingerprint>` to the key (default keys are unchanged); a smoke test checks
+that an override never leaks into the default entry.
 
 ## C. Vocabulary (the contract)
 
 **C1. Add an interest tag end to end** (for example `trains`): `INTERESTS` in `lib/types.ts`, synonyms in
-`INT_WORDS`, tag some seed products, an `INSERT` in `docs/schema.sql`, a golden-set case. Verify the
+`INT_WORDS`, tag some seed products, an `INSERT` in a new migration, a golden-set case. Verify the
 parser can emit it and a card shows a matching reason line. Then remove it again, to feel the cost of
 changing a vocabulary late.
 
@@ -61,7 +74,7 @@ reason `interest` is not in `INTERESTS` / `CATEGORIES` (the silent-zero-results 
 ## D. Evidence and gate
 
 **D1. New restricted claim.** Add a claim type (for example `age_grading` or `battery_safety`): `ClaimType`,
-`CLAIM_LABEL`, lint regex in `assertedClaims`, evidence seed, `claim_type` enum in `schema.sql`.
+`CLAIM_LABEL`, lint regex in `assertedClaims`, evidence seed, `claim_type` enum (a new migration).
 **D2. New gate check.** For example "photo present" or "at least 2 play ideas". Add to `publishGate` and
 `publish_gate()`; update the editor UI list (it iterates the array).
 **D3. Time travel.** Use Ops +N days to prove: evidence expiry hides a product, a refresh restores `lastChecked`,
@@ -79,17 +92,16 @@ against the vocabularies and never applied automatically.
 
 ## F. Database (turn the demo logic into SQL)
 
-**F1. Run the schema.** `npm i -D @electric-sql/pglite && node scripts/schema-check.mjs`. It loads
-`docs/schema.sql`, tests the gate (blocked, then passes after profile + reasons + route + evidence), expiry,
-sweep, the coded-slots CHECK, the suspended-needs-reason CHECK, and one-active-route.
-**F2. Seed export.** Write `scripts/export-seed-sql.ts` that turns `makeSeed()` into `INSERT`s (multiply
-price by 100, map statuses, map reason `approved` to `approved_at`). Load into PGlite and compare
-`SELECT count(*) FROM product_visible` with the demo's visible count at +0, +10 and +26 days (use a
-parametrised "today" in test; the SQL view uses `current_date`/`now()`).
-**F3. Search parity.** Implement the SQL in `02-database.md` and assert top results equal `search()` for
-the smoke-test queries. Differences expose scoring that belongs in app code vs SQL.
-**F4. EXPLAIN.** With ~5,000 synthetic products confirm `product_search_idx` is used and queries stay in
-single-digit milliseconds.
+**F1. Run the schema.** Done in M1 as real tests: with a local Postgres 16 (`docker compose -f
+docker/compose.dev.yml up -d`, then `TEST_DATABASE_URL` pointing at it), `npm run test:schema` checks the gate
+(blocked, then passes after profile + reasons + route + evidence), expiry, the sweep, the coded-slots CHECK, the
+suspended-needs-reason CHECK, one active route, and much more. It replaced the old PGlite script
+(`docs/scripts/schema-check.mjs`, deleted), which printed `BAD` but always exited 0.
+**F2. Seed export.** Done: `npm -w backend run db:load-demo` loads `makeSeed()` into Postgres, and `npm run
+test:parity` compares gate and visibility for every product at +0, +10 and +26 days, at a fixed instant.
+**F3. Search parity.** Done: `backend/test/parity/search-parity.spec.ts` runs every ranking case on the demo's
+snapshot and on the one read from Postgres, with zero differences allowed. Scoring lives in core for both.
+**F4. EXPLAIN.** Done: `npm -w backend run perf:snapshot -- --count 5000` (report in `docs/perf/snapshot-5000.txt`).
 
 ## G. Safety and privacy checks worth automating
 

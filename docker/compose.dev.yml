@@ -1,0 +1,123 @@
+# Local development for What's for Kids (plan 10.1).
+#   Postgres only (what the tests need):
+#     docker compose -f docker/compose.dev.yml up -d
+#   Everything (adds SeaweedFS as the local S3, migrate, web, worker):
+#     docker compose --env-file backend/.env -f docker/compose.dev.yml --profile dev up
+#   --env-file supplies WFK_APP_PASSWORD, the app role's password, which is kept only in your uncommitted
+#   backend/.env (see backend/.env.example). Web and worker connect as wfk_app; only `migrate` uses the owner
+#   (plans/m2-plan.md 5.1, task M2-T14).
+# Postgres is bound to 127.0.0.1:5442 so it never clashes with other local Postgres containers on 5432-5434.
+# Stop: docker compose -f docker/compose.dev.yml --profile dev down   (add -v to delete the data volumes)
+# The Postgres superuser and SeaweedFS keys here are dev-only. Containers install their own node_modules into a
+# volume (the host's are built for macOS), so the first `--profile dev up` takes a few minutes.
+name: wfk-dev
+
+x-dev-env: &dev-env
+  WFK_ENV: dev
+  DATABASE_URL: postgres://wfk_app:${WFK_APP_PASSWORD:-}@postgres:5432/wfk_dev
+  S3_ENDPOINT: http://seaweedfs:8333
+  S3_BUCKET: wfk-dev
+  S3_ACCESS_KEY: wfk-dev-s3
+  S3_SECRET_KEY: wfk-dev-s3-secret
+  NEXT_TELEMETRY_DISABLED: "1"
+
+x-dev-app: &dev-app
+  image: node:24-alpine
+  profiles: [dev]
+  working_dir: /repo
+  environment: *dev-env
+  volumes:
+    - ..:/repo
+    - wfk-dev-node-modules:/repo/node_modules
+  depends_on:
+    postgres: { condition: service_healthy }
+    deps: { condition: service_completed_successfully }
+    migrate: { condition: service_completed_successfully }
+    seaweedfs: { condition: service_healthy }
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: wfk-dev-postgres
+    environment:
+      POSTGRES_USER: wfk
+      POSTGRES_PASSWORD: wfk-dev-only
+      POSTGRES_DB: wfk_dev
+    command: ["postgres", "-c", "log_parameter_max_length=0", "-c", "log_parameter_max_length_on_error=0"]
+    ports:
+      - "127.0.0.1:5442:5432"
+    volumes:
+      - wfk-dev-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wfk -d wfk_dev"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # Local S3 (plans/m2-plan.md 8.1): MinIO's images are gone and LocalStack needs a token. The image's own command
+  # (`weed mini`) runs everything in one process; the AWS_* keys become its admin identity and S3_BUCKET is created
+  # at start. Only the S3 port is published: its WebDAV, IAM and admin ports have no authentication.
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.57
+    profiles: [dev]
+    environment:
+      AWS_ACCESS_KEY_ID: wfk-dev-s3
+      AWS_SECRET_ACCESS_KEY: wfk-dev-s3-secret
+      S3_BUCKET: wfk-dev
+    ports: ["127.0.0.1:8333:8333"]
+    volumes: [wfk-dev-seaweedfs:/data]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8333/healthz"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # As the owner: create wfk_app if it is missing (never changes its password), then db:init (migrate, which also
+  # installs pg-boss and grants wfk_app its rights, and names the database "dev" once; web refuses to start without
+  # that). Web and worker never see the owner's URL. Without WFK_APP_PASSWORD this
+  # stops with a message, and web and worker do not start (the Postgres-only command above does not need it).
+  migrate:
+    image: node:24-alpine
+    profiles: [dev]
+    working_dir: /repo/backend
+    environment:
+      WFK_ENV: dev
+      DATABASE_URL_OWNER: postgres://wfk:wfk-dev-only@postgres:5432/wfk_dev
+      WFK_APP_PASSWORD: ${WFK_APP_PASSWORD:-}
+    volumes:
+      - ..:/repo
+      - wfk-dev-node-modules:/repo/node_modules
+    depends_on:
+      postgres: { condition: service_healthy }
+      deps: { condition: service_completed_successfully }
+    command: ["sh", "-c", "npx tsx scripts/dev-app-role.ts && npm run db:init -- --env dev"]
+
+  deps:
+    image: node:24-alpine
+    profiles: [dev]
+    working_dir: /repo
+    volumes:
+      - ..:/repo
+      - wfk-dev-node-modules:/repo/node_modules
+    command: ["npm", "ci", "--workspace", "backend", "--include-workspace-root", "--ignore-scripts"]
+
+  web:
+    <<: *dev-app
+    # Web only, and only in this file: the dev sign-in at /admin (plan 2.7), and the origin every admin write must
+    # come from (plan 2.4). Open the admin at http://localhost:3100, not 127.0.0.1, or writes are refused as
+    # cross-site. docker/compose.yml (staging, production) has neither, and the app refuses WFK_DEV_SIGNIN=1 there.
+    environment:
+      <<: *dev-env
+      WFK_DEV_SIGNIN: "1"
+      PUBLIC_ORIGIN: http://localhost:3100
+    command: ["npm", "-w", "backend", "run", "dev", "--", "--hostname", "0.0.0.0"]
+    ports: ["127.0.0.1:3100:3100"]
+
+  worker:
+    <<: *dev-app
+    command: ["sh", "-c", "cd backend && node --import tsx --watch worker/index.ts"]
+
+volumes:
+  wfk-dev-pgdata:
+  wfk-dev-seaweedfs:
+  wfk-dev-node-modules:

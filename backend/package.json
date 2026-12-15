@@ -1,0 +1,56 @@
+{
+  "name": "@wfk/backend",
+  "version": "0.1.0",
+  "private": true,
+  "description": "What's for Kids production backend: Postgres migrations, API, worker.",
+  "type": "module",
+  "scripts": {
+    "db:migrate": "tsx scripts/db.ts migrate",
+    "db:down": "tsx scripts/db.ts down",
+    "db:init": "tsx scripts/db.ts init",
+    "db:checksums": "tsx scripts/db.ts checksums",
+    "db:codegen": "tsx scripts/codegen.ts",
+    "db:dump-schema": "tsx scripts/dump-schema.ts",
+    "db:load-demo": "tsx scripts/load-demo-data.ts",
+    "perf:snapshot": "tsx scripts/scale-synthetic.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test:schema": "vitest run -c vitest.schema.config.ts",
+    "test:parity": "vitest run -c vitest.parity.config.ts",
+    "test:api": "vitest run -c vitest.api.config.ts test/unit test/api test/worker",
+    "test:csv": "vitest run -c vitest.api.config.ts test/csv",
+    "dev": "next dev --port 3100",
+    "build": "next build",
+    "start": "PORT=${PORT:-3100} node .next/standalone/backend/server.js",
+    "check:startup": "tsx scripts/check-startup.ts",
+    "worker": "tsx worker/index.ts",
+    "csv:import": "tsx scripts/csv-import.ts",
+    "csv:export": "tsx scripts/csv-export.ts",
+    "sales:import": "tsx scripts/sales-import.ts",
+    "test:privacy": "vitest run -c vitest.api.config.ts test/privacy",
+    "test:security": "vitest run -c vitest.api.config.ts test/security"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.0.0",
+    "kysely-codegen": "^0.20.0",
+    "typescript": "^5.6.0",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0",
+    "@wfk/core": "0.1.0",
+    "kysely": "^0.29.9",
+    "next": "16.4.6",
+    "node-pg-migrate": "^9.0.1",
+    "pg": "^8.23.1",
+    "pg-boss": "12.41.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tsx": "^4.23.15",
+    "zod": "^4.6.7"
+  },
+  "engines": {
+    "node": ">=22.12"
+  }
+}

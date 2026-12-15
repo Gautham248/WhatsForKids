@@ -74,7 +74,7 @@ Weekly per brand in production. Per product:
 
 ## Adding an adapter (checklist)
 
-1. Add the platform to `Platform` in `lib/types.ts` (and `platform_type` enum in `schema.sql`).
+1. Add the platform to `Platform` in `lib/types.ts` (and the `platform_type` enum, in a new migration).
 2. Add a branch in `runAdapter`.
 3. Add >= 2 fixtures (listing + product page) to the `specs` in `lib/fixtures.ts` with `expected`.
 4. Run `npm run test:logic` (regression must pass; `regression(true)` should still show failures).

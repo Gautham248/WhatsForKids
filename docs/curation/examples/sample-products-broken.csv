@@ -1,0 +1,11 @@
+id,brand,source_url,name,price_inr,price_as_of,category,age_min_months,age_max_months,interests,occasions,material,pieces,availability_note,short_description,giftable,curator_boost
+,Toyworks Example (FICTIONAL),https://toyworks.example/products/stack-tower,FICTIONAL Stack Tower,899,2026-12-10,building,24,72,building,,,24 blocks,,Fictional sample row: a set of stacking blocks in six colours.,true,0
+,Toyworks Example (FICTIONAL),https://toyworks.example/products/play-kitchen,FICTIONAL Little Kitchen,about 2500,2026-12-10,pretend,36,96,pretend,,,,Ships in 5 days,Fictional sample row: a tabletop kitchen with pots and a pretend stove.,true,0
+,Toyworks Example (FICTIONAL),https://toyworks.example/products/paint-box,FICTIONAL Paint Box,449,2026-12-10,crafts,48,144,art,,,12 colours,,Fictional sample row: a box of twelve paint cakes and two brushes.,true,0
+,Toyworks Example (FICTIONAL),https://toyworks.example/products/dino-stories,FICTIONAL Dino Stories,350,2026-12-10,books,96,36,dinosaurs|stories,,,,,Fictional sample row: a picture book about a small dinosaur.,true,0
+,Toyworks Example (FICTIONAL),https://toyworks.example/products/garden-kit,FICTIONAL Garden Explorer Kit,1299,2026-12-10,outdoor,60,144,dinosaurs|cooking,,,,,Fictional sample row: a magnifier and a bug box for the garden.,true,0
+,Toyworks Example (FICTIONAL),https://another-shop.example/garden-kit,FICTIONAL Space Jigsaw,599,2026-12-10,puzzles,72,155,space,,,100 pieces,,Fictional sample row: a 100-piece jigsaw of the planets.,true,0
+,Toyworks Example (FICTIONAL),https://toyworks.example/products/mini-drum,FICTIONAL Mini Drum,999,10/12/2026,music,24,96,music,,,,,Fictional sample row: a small hand drum with two sticks.,true,0
+,Unknown Brand (FICTIONAL),https://toyworks.example/products/gear-lab,FICTIONAL Gear Lab,1899,2026-12-10,stem,96,179,building|vehicles,,,60 parts,,Fictional sample row: a set of gears and axles to make moving models.,true,0
+,Toyworks Example (FICTIONAL),https://toyworks.example/products/plush-elephant,FICTIONAL Plush Elephant,799,2026-12-10,soft,0,60,animals,,,,,Fictional sample row: a soft elephant about 30 cm tall.,yes,0
+,Toyworks Example (FICTIONAL),https://toyworks.example/products/texture-cards,FICTIONAL Texture Cards,549,2026-12-10,sensory,6,48,,,,10 cards,,Fictional sample row: ten cards with different textures to touch.,false,25

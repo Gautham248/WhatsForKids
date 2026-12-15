@@ -1,0 +1,11 @@
+{
+  "dialect": "postgres",
+  "dateParser": "string",
+  "numericParser": "string",
+  "includePattern": "public.*",
+  "excludePattern": "public.pgmigrations",
+  "outFile": "src/db/types.ts",
+  "typeMapping": {
+    "interval": "string"
+  }
+}

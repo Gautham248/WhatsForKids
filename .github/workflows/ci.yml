@@ -1,0 +1,168 @@
+# CI (plan 10.2, A5): every push and pull request. The database suites share one migrated template and drop every
+# wfk_test_ database when they finish, so they run one after another in a single job.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NEXT_TELEMETRY_DISABLED: "1"
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: wfk
+          POSTGRES_PASSWORD: wfk-ci-only
+          POSTGRES_DB: wfk_ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U wfk -d wfk_ci" --health-interval 2s --health-timeout 3s --health-retries 30
+      # Local S3 (plans/m2-plan.md 8.1, M2-T14): the image's own command (`weed mini`) serves S3 on 8333; the AWS_*
+      # keys become its admin identity and S3_BUCKET is created at start. No token or paid account.
+      seaweedfs:
+        image: chrislusf/seaweedfs:4.57
+        env:
+          AWS_ACCESS_KEY_ID: wfk-ci-s3
+          AWS_SECRET_ACCESS_KEY: wfk-ci-s3-secret
+          S3_BUCKET: wfk-ci
+        ports: ["8333:8333"]
+        options: >-
+          --health-cmd "wget -q -O /dev/null http://127.0.0.1:8333/healthz" --health-interval 2s --health-timeout 3s --health-retries 30
+    env:
+      # Two roles (plans/m2-plan.md 5.1): migrations as the owner, the app and every test suite as wfk_app.
+      DATABASE_URL_OWNER: postgres://wfk:wfk-ci-only@localhost:5432/wfk_ci
+      DATABASE_URL: postgres://wfk_app:wfk-app-ci-only@localhost:5432/wfk_ci
+      WFK_ENV: ci
+      # The SigV4 round trip in backend/test/unit/storage.spec.ts (it fails on CI if these are missing).
+      S3_TEST_ENDPOINT: http://localhost:8333
+      S3_TEST_BUCKET: wfk-ci
+      S3_TEST_ACCESS_KEY: wfk-ci-s3
+      S3_TEST_SECRET_KEY: wfk-ci-s3-secret
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install
+        run: npm ci
+
+      - name: Typecheck every workspace
+        run: |
+          npx tsc -p apps/demo --noEmit
+          npm -w packages/core run typecheck
+          npx tsc -p backend --noEmit
+
+      - name: Demo suites and build
+        run: |
+          npm run test:logic
+          npm run test:golden
+          npm run test:ranking
+          npm -w apps/demo run build
+
+      - name: Core unit and purity tests
+        run: npm run test:core
+
+      - name: Create the app role (once per server, as the superuser; docs/runbooks/deploy.md "Database roles")
+        working-directory: backend
+        run: |
+          node -e "const pg=require('pg');const c=new pg.Client({connectionString:process.env.DATABASE_URL_OWNER});c.connect().then(()=>c.query(\"CREATE ROLE wfk_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT PASSWORD 'wfk-app-ci-only'\")).then(()=>c.end(),e=>{console.error(e.message);process.exit(1)})"
+
+      - name: Migrate the CI database
+        run: |
+          npm -w backend run db:checksums
+          npm -w backend run db:init -- --env ci
+
+      - name: Generated database types are current
+        run: |
+          npm -w backend run db:codegen
+          git diff --exit-code -- backend/src/db/types.ts
+
+      - name: Generated schema dump is current (plan PD13)
+        env:
+          PG_DUMP: /usr/lib/postgresql/16/bin/pg_dump
+        run: |
+          test -x "$PG_DUMP" || { sudo apt-get update -q && sudo apt-get install -y -q postgresql-client-16; }
+          npm -w backend run db:dump-schema -- --check
+
+      - name: Schema, parity, API, CSV, privacy and security suites
+        run: |
+          npm run test:schema
+          npm run test:parity
+          npm run test:api
+          npm run test:csv
+          npm run test:privacy
+          npm run test:security
+
+      - name: Backend build, and no model key in any client bundle
+        run: |
+          npm -w backend run build
+          if grep -rq "sk-ant" backend/.next/static; then echo "::error::an sk-ant string is in the client bundle"; exit 1; fi
+
+      - name: Upload the parity report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: parity-report
+          path: backend/parity-report.json
+          if-no-files-found: ignore
+
+  images:
+    # Builds the three images on every push and pull request (so a broken Dockerfile fails CI) and runs the worker
+    # image; pushes them, tagged with the commit, from main only.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    needs: test
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        image: [web, worker, backup]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Image name (registry paths must be lowercase)
+        id: name
+        run: echo "ref=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/wfk-${{ matrix.image }}:${{ github.sha }}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - name: Log in to GitHub Container Registry
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/${{ matrix.image }}.Dockerfile
+          build-args: APP_VERSION=${{ github.sha }}
+          push: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
+          tags: ${{ steps.name.outputs.ref }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,scope=${{ matrix.image }},mode=max
+          load: ${{ matrix.image == 'worker' }}
+      - name: Run the worker image (esbuild binary, @/ imports)
+        # Building is not enough: in M1 the worker image built but could not run anything through tsx.
+        if: matrix.image == 'worker'
+        env:
+          REF: ${{ steps.name.outputs.ref }}
+        run: |
+          docker run --rm "$REF" node --import tsx scripts/db.ts checksums
+          # Loads the worker's modules through the @/ imports; with no arguments it prints its usage and exits 2.
+          set +e; out=$(docker run --rm "$REF" node --import tsx scripts/csv-import.ts 2>&1); code=$?; set -e
+          echo "$out"
+          test "$code" = 2 && grep -q "usage:" <<< "$out"
