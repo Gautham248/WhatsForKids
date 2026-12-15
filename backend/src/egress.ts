@@ -1,7 +1,7 @@
 // All outbound HTTP from backend code goes through egressFetch (hard constraint 9). A request to a host that is not
 // in providers.ts throws before any connection is made. Redirects are refused, so an allowed host cannot forward a
 // request elsewhere; credentials in the URL are refused. Plain http is allowed only for a configured object-storage
-// endpoint outside production (MinIO in dev).
+// endpoint outside production (SeaweedFS in dev and CI).
 
 import type { Config } from './config';
 import { PROVIDERS } from './providers';

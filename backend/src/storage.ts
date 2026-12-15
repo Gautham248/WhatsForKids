@@ -1,7 +1,7 @@
 // Object storage (plan 10.6: S3-compatible, provider chosen by the client, Q9). Reads serve product photos and
 // uploaded CSV files; writes store CSV uploads (imports/<uuid>.csv). Requests are signed with AWS Signature Version 4 and sent through the egress fetch, so storage is
-// reached only at the configured endpoint. Path-style URLs (<endpoint>/<bucket>/<key>) work with MinIO and most
-// S3-compatible providers.
+// reached only at the configured endpoint. Path-style URLs (<endpoint>/<bucket>/<key>) work with SeaweedFS (dev and CI;
+// checked against a real server in storage.spec.ts) and most S3-compatible providers.
 
 import { createHash, createHmac } from 'node:crypto';
 import type { Config } from './config';

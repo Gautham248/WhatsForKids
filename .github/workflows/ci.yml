@@ -30,11 +30,27 @@ jobs:
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U wfk -d wfk_ci" --health-interval 2s --health-timeout 3s --health-retries 30
+      # Local S3 (plans/m2-plan.md 8.1, M2-T14): the image's own command (`weed mini`) serves S3 on 8333; the AWS_*
+      # keys become its admin identity and S3_BUCKET is created at start. No token or paid account.
+      seaweedfs:
+        image: chrislusf/seaweedfs:4.57
+        env:
+          AWS_ACCESS_KEY_ID: wfk-ci-s3
+          AWS_SECRET_ACCESS_KEY: wfk-ci-s3-secret
+          S3_BUCKET: wfk-ci
+        ports: ["8333:8333"]
+        options: >-
+          --health-cmd "wget -q -O /dev/null http://127.0.0.1:8333/healthz" --health-interval 2s --health-timeout 3s --health-retries 30
     env:
       # Two roles (plans/m2-plan.md 5.1): migrations as the owner, the app and every test suite as wfk_app.
       DATABASE_URL_OWNER: postgres://wfk:wfk-ci-only@localhost:5432/wfk_ci
       DATABASE_URL: postgres://wfk_app:wfk-app-ci-only@localhost:5432/wfk_ci
       WFK_ENV: ci
+      # The SigV4 round trip in backend/test/unit/storage.spec.ts (it fails on CI if these are missing).
+      S3_TEST_ENDPOINT: http://localhost:8333
+      S3_TEST_BUCKET: wfk-ci
+      S3_TEST_ACCESS_KEY: wfk-ci-s3
+      S3_TEST_SECRET_KEY: wfk-ci-s3-secret
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

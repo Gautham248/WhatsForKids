@@ -10,6 +10,10 @@ neither Docker Hub (`pull access denied ... repository does not exist or may req
 (`401 Unauthorized`) served them to this machine. This run therefore used a LocalStack 3.8.1 container (S3 only) as
 the object store. Staging and production use the client's own S3-compatible bucket (`client-accounts-checklist.md`).
 
+*Since M2-T14:* the dev Compose file runs SeaweedFS (`chrislusf/seaweedfs:4.57`) instead of MinIO, so a later run
+needs no LocalStack: `docker compose --env-file backend/.env -f docker/compose.dev.yml --profile dev up` starts the
+store with the `wfk-dev` bucket, and web and worker connect as `wfk_app`. This run has not been repeated that way.
+
 ## 0. Setup (developer)
 
     # a throwaway S3 endpoint and bucket

@@ -4,7 +4,7 @@ One row per M2 behaviour. Each row names the automated test that checks it on ev
 confirms the deployed system and does not discover the logic for the first time. Rows are added by the task that
 builds the behaviour; a row with no test yet is marked **to do** with its task.
 
-**Status (2026-12-15): updated in M2-T02.** The T01, T01b, T02 and T03 rows have tests. Not yet run on staging,
+**Status (2026-12-15): updated in M2-T14.** The T01, T01b, T02, T03 and T14 rows have tests. Not yet run on staging,
 which still needs the client's server, Google OAuth client and bucket (Q9, A1).
 
 ## How to run it
@@ -27,6 +27,7 @@ secret).
 | S12 | Admin writes are refused from another origin or without a JSON body; sessions end on revoke, expiry, 2 hours idle or removal from the allowlist; a role change applies on the next request | `curl` a write with `Origin: https://example.org`: 403 | `auth.spec.ts` "requireStaff" (Google sign-in itself is S8) | |
 | S13 | An encrypted backup uploads to the real bucket | `$C run --rm -e BACKUP_NOW=1 backup` with the default `BACKUP_SSE=AES256`; the object is listed as encrypted | Not locally: SeaweedFS refuses server-side encryption, so the local run used `BACKUP_SSE=none` (client checklist, "When the bucket is ready") | |
 | S14 | CSV: `occasions` column imported and exported; M1 files still import and leave occasions alone (until retired after this acceptance); more than 3 interests warns but imports; the result says created, updated, unchanged | import `examples/sample-products.csv`, then an export, then the export unchanged: `created 10`, then `unchanged 10` with no catalogue version change | `packages/core/test/csv.spec.ts` "occasions column and header forms", "more than 3 interests"; `backend/test/csv/import.spec.ts` "occasions column, header compatibility and result counts" (with the committed M1 export); `jobs.spec.ts` counts and warnings | |
+| S15 | Local S3 and dev roles: `--profile dev` starts on a clean machine with SeaweedFS, web and worker as `wfk_app`; our SigV4 signing works against SeaweedFS and a wrong secret, stale date or altered body is refused | dev only (staging uses the client's bucket, row S13): `docker compose --env-file backend/.env -f docker/compose.dev.yml --profile dev up`, then `pg_stat_activity` shows only `wfk_app` for web and worker | `backend/test/unit/storage.spec.ts` "SigV4 round trip against a real S3 server" (SeaweedFS service in CI); `dev-app-role.spec.ts` | |
 | S9 | Four-eyes approvals, with the owner override | approve own evidence as approver (refused), as owner with reason (allowed, one audit row) | **to do** (M2-T08) | |
 | S10 | Evidence downloads stream as attachments with `nosniff`, never buffered | `curl -sI` on `/files/<id>` with a staff cookie | **to do** (M2-T07) | |
 | S11 | Photo uploads: metadata removed, pixel limits, decompression bomb refused | upload the bomb fixture: 413 | **to do** (M2-T07) | |

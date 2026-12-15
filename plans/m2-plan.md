@@ -387,7 +387,11 @@ asset.storage_key` stating that documents are served only through `/files/:asset
   `wfk_app` password is kept only in each developer's uncommitted `backend/.env`. Tests, CI and staging and production
   Compose already use `wfk_app`. **T14 must switch dev Compose to `wfk_app`** (reading the URL from the developer's
   `.env`, not a committed password), add a migrate step that installs pg-boss as the owner, and check that
-  `--profile dev` starts with the worker on `migrate: false`.
+  `--profile dev` starts with the worker on `migrate: false`. *Done in T14:* web and worker get
+  `postgres://wfk_app:${WFK_APP_PASSWORD}@postgres:5432/wfk_dev`, the password read from the developer's
+  `backend/.env` through `--env-file`. A one-shot `migrate` service, the only one with the owner URL, runs
+  `backend/scripts/dev-app-role.ts` (creates `wfk_app` if missing, never changes a password, refuses outside `dev`)
+  and then `db:init --env dev` (a fresh database also needs its `deployment_env` row, or web refuses to start).
 - **Tests:** templates are migrated as the owner; every suite connects as `wfk_app`. Steps that need the owner (DDL,
   disabling a trigger to simulate a bypass, writing `deployment_env`, migrating up and down) use a separate owner
   connection named in the test.
@@ -502,6 +506,14 @@ Checked on 2026-12-15:
   token-gated image.
 - **CI today and after:** CI uses only `postgres:16-alpine` as a service. After T14 it also runs SeaweedFS. No
   token or paid account is needed in either place.
+- *As built (T14):* `chrislusf/seaweedfs:4.57` (amd64 and arm64). The image's own command, `weed mini`, needs no
+  override, so CI uses it as an ordinary service container; the `AWS_*` variables become its admin identity and
+  `S3_BUCKET` is created at start, so dev needs no init container. Only the S3 port is published (its WebDAV, IAM and
+  admin ports have no authentication). Our header signing passed against it before anything was built: signed `GET`
+  and `PUT` (keys with spaces, `+`, `!*'()` and non-ASCII), a signed query string (including a value with a space and
+  a plus, parameters in any order); refused: a wrong secret (`SignatureDoesNotMatch`), a 20-minute-old date
+  (`RequestTimeTooSkewed`), a body that does not match the signed hash (`XAmzContentSHA256Mismatch`). The same checks
+  are the round trip in `storage.spec.ts`. `assets.spec.ts` uses it from T07.
 
 ---
 
@@ -528,7 +540,7 @@ used for the sums in section 9.2.
 | M2-T11 | F23: pill-tap cap and per-address limit read from `ops_setting` | `packages/core/src/chat.ts`, `backend/src/turn/handle.ts` | — | S (1) | core test; demo suites unchanged | — |
 | M2-T12 | Parent UI lane: chat and product pages, page CSP | `backend/app/(parent)/**`, `docker/Caddyfile` | — (parallel) | L (9) | page snapshot tests; axe; security CSP test | 2, 3, 4, 5 |
 | M2-T13 | Staging rollout, acceptance run, load re-run (PROVISIONAL targets) | `docs/acceptance/m2-acceptance.md`, `docs/runbooks/deploy.md` | all | M (4) | acceptance rows on staging | all |
-| M2-T14 | Local S3: SeaweedFS replaces MinIO in dev, and joins CI (section 8.1); dev Compose web and worker switch from owner credentials to `wfk_app` (section 5.1) | `docker/compose.dev.yml`, `.github/workflows/ci.yml`, `backend/test/unit/storage.spec.ts`, `providers.md`, `docs/curation/import-dry-run.md` | — | S (2) | `--profile dev` starts on a clean machine; SigV4 round trip in CI | 10 |
+| M2-T14 | Local S3: SeaweedFS replaces MinIO in dev, and joins CI (section 8.1); dev Compose web and worker switch from owner credentials to `wfk_app` (section 5.1) | `docker/compose.dev.yml`, `.github/workflows/ci.yml`, `backend/test/unit/storage.spec.ts`, `providers.md`, `docs/curation/import-dry-run.md`, `backend/scripts/dev-app-role.ts` and its spec, `backend/.env.example` | — | S (2) | `--profile dev` starts on a clean machine; SigV4 round trip in CI | 10 |
 
 ### 9.2 Lanes, split and totals
 
@@ -602,6 +614,9 @@ or the M1 findings that later became work. This estimate rests on these assumpti
 | `backend/worker/index.ts` | pg-boss with `migrate: false` as `wfk_app` (T01b) |
 | `backend/test/helpers/test-db.ts` | Template migrated as owner, suites connect as app role (T01b) |
 | `backend/test/unit/storage.spec.ts` | SigV4 round trip against SeaweedFS (T14) |
+| `backend/scripts/dev-app-role.ts` | Created in T14: dev Compose creates `wfk_app` if missing (dev only) |
+| `backend/test/unit/dev-app-role.spec.ts` | Created in T14: refusals, existing role untouched, server-side quoting |
+| `backend/.env.example` | `WFK_APP_PASSWORD` for dev Compose (T14) |
 | `docs/curation/import-dry-run.md` | Note that later runs use SeaweedFS (T14) |
 | `providers.md` | Google hosts; Google data fields; Docker Hub row: `seaweedfs` replaces `minio` |
 | `docs/curation/README.md` | Occasions column; brands screen replaces `brands.sql` |

@@ -16,7 +16,7 @@ provider the backend never calls directly has `—`.
 | Google (Sign in with Google, M2) | Login | Google subject id, email, name | Global | Account lifetime | Account deletion | — |
 | GitHub | Code, CI, container images (GitHub Container Registry, `ghcr.io`) | Source code, CI logs, built images (code only: no secrets, no production data) | Global | Repo lifetime; images until deleted | Delete repo and packages | — |
 | Let's Encrypt (via Caddy) | TLS certificate for the site's hostname | The hostname; an ACME account key made by Caddy | US | Issued certificates are published in public Certificate Transparency logs (permanent) | Cannot be deleted from the logs; stop by removing Caddy's certificate | — |
-| Docker Hub | Base images pulled when images are built and when the server deploys (`node`, `postgres`, `caddy`, `minio` in dev) | Image names; the puller's IP address | Global | Per Docker | Not applicable (nothing stored by us) | — |
+| Docker Hub | Base images pulled when images are built and when the server deploys (`node`, `postgres`, `caddy`; `chrislusf/seaweedfs` as the local S3 in dev and CI, since M2-T14) | Image names; the puller's IP address | Global | Per Docker | Not applicable (nothing stored by us) | — |
 | npm registry | Packages installed when CI and image builds run `npm ci` | Package names and versions; the builder's IP address | Global | Per npm | Not applicable (nothing stored by us) | — |
 | Vercel | Hosts the demo only | Demo traffic; optional model key for the demo | Global | Per Vercel | Delete project | — |
 | Uptime and heartbeat service (client chooses, Q9) | Alerts: uptime check of `/api/health`; heartbeat pings from the backup container (`BACKUP_HEARTBEAT_URL`) and the disk check | Health URL status; a bare ping (no body, no data) | Filled in when chosen (Q9) | Filled in when chosen (Q9) | Delete account | — |
@@ -28,7 +28,7 @@ backup container to object storage and the heartbeat URL; Caddy to Let's Encrypt
 Docker Hub when it pulls images. Nothing on the server calls the npm registry; CI and image builds do.
 
 `s3Endpoint` is the `S3_ENDPOINT` setting (`backend/src/config.ts`); plain http is allowed for it only outside
-production (MinIO in dev). Google sign-in (M2) and the email sender get hosts here when their code is written.
+production (SeaweedFS in dev and CI). Google sign-in (M2) and the email sender get hosts here when their code is written.
 
 ## Open items: model provider retention (decision Q7)
 
