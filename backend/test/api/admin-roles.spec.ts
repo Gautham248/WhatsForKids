@@ -23,7 +23,9 @@ const ORIGIN = 'http://localhost:3100';
  * curator and must answer 403. Finer rules inside a route (stages: publishing needs an approver) are tested with it.
  */
 const MIN_ROLE: Record<string, StaffRole> = {
-  'api/admin/stages/route.ts': 'curator'
+  'api/admin/stages/route.ts': 'curator',
+  'api/admin/products/[id]/route.ts': 'curator',
+  'api/admin/products/[id]/purchase-route/route.ts': 'curator'
 };
 
 const routeFiles = (dir: string): string[] =>

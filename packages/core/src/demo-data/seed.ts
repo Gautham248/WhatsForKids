@@ -17,6 +17,7 @@ import {
   bandLabel,
   inr,
 } from "../types";
+import { disclosureFor } from "../disclosure";
 import { FIXTURES } from "./fixtures";
 // Note: lib/synthetic.ts imports helpers from this file and this file imports it back. That cycle is safe
 // because neither module uses the other's exports at load time, only inside functions.
@@ -106,14 +107,7 @@ export const routeKindFor = (brandId: string): RouteKind => KIND[brandId] ?? SYN
 /** Web host for a brand's product URLs. */
 export const hostFor = (brandId: string): string => HOSTS[brandId] ?? SYNTHETIC_BRANDS.find((b) => b.id === brandId)?.host ?? "unknown-brand.example";
 
-export const disclosureFor = (kind: RouteKind, brand: string) =>
-  kind === "affiliate"
-    ? `We may earn a commission if you buy from ${brand} through this link. It does not change the price you pay.`
-    : kind === "referral"
-      ? `${brand} pays us a small referral fee when you click through to their site. It does not change the price you pay.`
-      : kind === "direct"
-        ? `We have a direct arrangement with ${brand}. It does not change the price you pay.`
-        : `We have no commercial arrangement with ${brand}. We earn nothing if you buy.`;
+export { disclosureFor } from "../disclosure";
 
 const SKILL: Record<string, string> = {
   building: "Open-ended building with no instructions needed",

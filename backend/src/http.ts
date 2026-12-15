@@ -15,6 +15,7 @@ export const ERRORS = {
   same_stage: { status: 409, message: 'The product is already at this stage.' },
   skip_reason_required: { status: 400, message: 'Skipping stages needs a recorded reason.' },
   gate_failed: { status: 409, message: 'The publish gate failed; the product was not published.' },
+  source_url_taken: { status: 409, message: 'Another product already has this source URL.' },
   method_not_allowed: { status: 405, message: 'Method not allowed.' },
   unsupported_media_type: { status: 415, message: 'The request body must be JSON.' },
   turn_cap: { status: 429, message: "You've reached the message limit for this chat." },
