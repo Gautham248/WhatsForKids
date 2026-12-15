@@ -128,6 +128,7 @@ export const rejection = async (c: pg.Client, sql: string, params: unknown[] = [
 /** Postgres error codes the schema raises. */
 export const PG = {
   CHECK_VIOLATION: '23514',
+  FOREIGN_KEY_VIOLATION: '23503',
   RAISE_EXCEPTION: 'P0001',
   UNIQUE_VIOLATION: '23505'
 } as const;

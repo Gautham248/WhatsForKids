@@ -81,6 +81,9 @@ export interface Asset {
   kind: string;
   mime: string;
   sha256: string;
+  /**
+   * Private bucket key. Evidence and authorisation letters are served only through /files/:assetId to signed-in staff; photos of visible products through /img/:assetId.
+   */
   storage_key: string;
   uploaded_by: string | null;
 }
@@ -94,6 +97,7 @@ export interface AuditLog {
   entity: string;
   entity_id: string | null;
   id: Generated<Int8>;
+  txid: Generated<string>;
 }
 
 export interface Brand {
@@ -351,6 +355,8 @@ export interface OpsSetting {
   pill_tap_cap: Generated<number>;
   singleton: Generated<boolean>;
   sponsored_on: Generated<boolean>;
+  staff_idle_minutes: Generated<number>;
+  staff_session_hours: Generated<number>;
   usd_inr_rate: Generated<Numeric>;
   user_chat_cap: Generated<number>;
 }
@@ -564,6 +570,22 @@ export interface SpendAlert {
   spent_paise: Int8;
 }
 
+export interface StaffAllowlist {
+  added_at: Generated<Timestamp>;
+  added_by: string | null;
+  email_lower: string;
+  role: UserRole;
+}
+
+export interface StaffSession {
+  created_at: Generated<Timestamp>;
+  expires_at: Timestamp;
+  id: Buffer;
+  last_seen_at: Generated<Timestamp>;
+  revoked_at: Timestamp | null;
+  user_id: string;
+}
+
 export interface Wishlist {
   created_at: Generated<Timestamp>;
   id: Generated<string>;
@@ -630,6 +652,8 @@ export interface DB {
   scrape_snapshot: ScrapeSnapshot;
   session: Session;
   spend_alert: SpendAlert;
+  staff_allowlist: StaffAllowlist;
+  staff_session: StaffSession;
   wishlist: Wishlist;
   wishlist_item: WishlistItem;
 }

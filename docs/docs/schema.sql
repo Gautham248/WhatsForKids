@@ -176,6 +176,17 @@ CREATE FUNCTION public.asserted_claims(pid uuid) RETURNS public.claim_type[]
 $$;
 
 --
+-- Name: audit_log_append_only(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.audit_log_append_only() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  RAISE EXCEPTION 'audit_log is append-only: % is not allowed', TG_OP USING ERRCODE = 'P0001';
+END $$;
+
+--
 -- Name: bump_catalogue_version(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -650,6 +661,12 @@ CREATE TABLE public.asset (
 );
 
 --
+-- Name: COLUMN asset.storage_key; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.asset.storage_key IS 'Private bucket key. Evidence and authorisation letters are served only through /files/:assetId to signed-in staff; photos of visible products through /img/:assetId.';
+
+--
 -- Name: audit_log; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -661,7 +678,8 @@ CREATE TABLE public.audit_log (
     entity_id text,
     before jsonb,
     after jsonb,
-    at timestamp with time zone DEFAULT now() NOT NULL
+    at timestamp with time zone DEFAULT now() NOT NULL,
+    txid xid8 DEFAULT pg_current_xact_id() NOT NULL
 );
 
 --
@@ -1156,9 +1174,13 @@ CREATE TABLE public.ops_setting (
     sponsored_on boolean DEFAULT false NOT NULL,
     exposure_warn_pct smallint DEFAULT 50 NOT NULL,
     min_per_cell smallint DEFAULT 3 NOT NULL,
+    staff_session_hours smallint DEFAULT 12 NOT NULL,
+    staff_idle_minutes smallint DEFAULT 120 NOT NULL,
     CONSTRAINT ops_setting_limit_specific_check CHECK (((limit_specific >= 1) AND (limit_specific <= 12))),
     CONSTRAINT ops_setting_limit_vague_check CHECK (((limit_vague >= 1) AND (limit_vague <= 12))),
     CONSTRAINT ops_setting_singleton_check CHECK (singleton),
+    CONSTRAINT ops_setting_staff_idle_minutes_check CHECK (((staff_idle_minutes >= 15) AND (staff_idle_minutes <= 720))),
+    CONSTRAINT ops_setting_staff_session_hours_check CHECK (((staff_session_hours >= 1) AND (staff_session_hours <= 24))),
     CONSTRAINT ops_setting_usd_inr_rate_check CHECK ((usd_inr_rate > (0)::numeric))
 );
 
@@ -1401,6 +1423,34 @@ CREATE TABLE public.spend_alert (
     at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT spend_alert_pct_check CHECK ((pct = ANY (ARRAY[50, 80, 100]))),
     CONSTRAINT spend_alert_scope_check CHECK ((scope = ANY (ARRAY['day'::text, 'month'::text])))
+);
+
+--
+-- Name: staff_allowlist; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.staff_allowlist (
+    email_lower text NOT NULL,
+    role public.user_role NOT NULL,
+    added_by uuid,
+    added_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT staff_allowlist_email_lower_check CHECK (((email_lower = lower(email_lower)) AND (email_lower ~~ '%_@_%'::text))),
+    CONSTRAINT staff_allowlist_role_check CHECK ((role <> 'parent'::public.user_role))
+);
+
+--
+-- Name: staff_session; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.staff_session (
+    id bytea NOT NULL,
+    user_id uuid NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    last_seen_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    revoked_at timestamp with time zone,
+    CONSTRAINT staff_session_check CHECK ((expires_at > created_at)),
+    CONSTRAINT staff_session_id_check CHECK ((octet_length(id) = 32))
 );
 
 --
@@ -1823,6 +1873,20 @@ ALTER TABLE ONLY public.spend_alert
     ADD CONSTRAINT spend_alert_scope_period_pct_key UNIQUE (scope, period, pct);
 
 --
+-- Name: staff_allowlist staff_allowlist_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_allowlist
+    ADD CONSTRAINT staff_allowlist_pkey PRIMARY KEY (email_lower);
+
+--
+-- Name: staff_session staff_session_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_session
+    ADD CONSTRAINT staff_session_pkey PRIMARY KEY (id);
+
+--
 -- Name: wishlist_item wishlist_item_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1848,6 +1912,12 @@ ALTER TABLE ONLY public.wishlist
 --
 
 CREATE INDEX audit_by_entity ON public.audit_log USING btree (entity, entity_id, at DESC);
+
+--
+-- Name: audit_by_txid; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX audit_by_txid ON public.audit_log USING btree (txid, action);
 
 --
 -- Name: brand_authorisation_current; Type: INDEX; Schema: public; Owner: -
@@ -1976,10 +2046,28 @@ CREATE INDEX session_started ON public.session USING btree (started_at);
 CREATE INDEX snapshot_by_product ON public.scrape_snapshot USING btree (product_id, fetched_at DESC);
 
 --
+-- Name: staff_session_live_by_user; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX staff_session_live_by_user ON public.staff_session USING btree (user_id) WHERE (revoked_at IS NULL);
+
+--
 -- Name: asset asset_bump; Type: TRIGGER; Schema: public; Owner: -
 --
 
 CREATE TRIGGER asset_bump AFTER INSERT OR DELETE OR UPDATE ON public.asset FOR EACH STATEMENT EXECUTE FUNCTION public.bump_catalogue_version();
+
+--
+-- Name: audit_log audit_log_no_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER audit_log_no_truncate BEFORE TRUNCATE ON public.audit_log FOR EACH STATEMENT EXECUTE FUNCTION public.audit_log_append_only();
+
+--
+-- Name: audit_log audit_log_no_update_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER audit_log_no_update_delete BEFORE DELETE OR UPDATE ON public.audit_log FOR EACH ROW EXECUTE FUNCTION public.audit_log_append_only();
 
 --
 -- Name: brand_authorisation brand_authorisation_bump; Type: TRIGGER; Schema: public; Owner: -
@@ -2480,6 +2568,20 @@ ALTER TABLE ONLY public.scrape_site
 
 ALTER TABLE ONLY public.scrape_snapshot
     ADD CONSTRAINT scrape_snapshot_product_id_fkey FOREIGN KEY (product_id) REFERENCES public.product(id) ON DELETE CASCADE;
+
+--
+-- Name: staff_allowlist staff_allowlist_added_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_allowlist
+    ADD CONSTRAINT staff_allowlist_added_by_fkey FOREIGN KEY (added_by) REFERENCES public.app_user(id);
+
+--
+-- Name: staff_session staff_session_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.staff_session
+    ADD CONSTRAINT staff_session_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.app_user(id) ON DELETE CASCADE;
 
 --
 -- Name: wishlist_item wishlist_item_product_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
