@@ -55,17 +55,26 @@ const envSchema = z
     S3_SECRET_KEY: z.string().min(1).optional(),
     CLOUDFLARE_API_TOKEN: z.string().min(1).optional(),
     CLOUDFLARE_ZONE_ID: z.string().regex(/^[0-9a-f]{32}$/, { error: 'must be a Cloudflare zone id' }).optional(),
-    /** The site's public origin (https://host), used to name the URLs the CDN purge clears. */
+    /**
+     * The site's public origin (https://host): the only Origin an admin write is accepted from (plan 2.4), and the
+     * base of the URLs the CDN purge clears. Required in staging and production.
+     */
     PUBLIC_ORIGIN: z
       .url({ protocol: /^https?$/ })
       .refine((u) => new URL(u).origin === u.replace(/\/$/, ''), { error: 'must be an origin only, like https://example.in' })
-      .optional()
+      .optional(),
+    /** Dev and ci only: turns on /api/auth/dev (plan 2.7). A configuration error in staging and production. */
+    WFK_DEV_SIGNIN: z.enum(['0', '1']).default('0')
   })
   .superRefine((env, ctx) => {
     const deployed = env.WFK_ENV === 'staging' || env.WFK_ENV === 'production';
     for (const key of ['IP_HASH_KEY', 'DEVICE_HASH_KEY'] as const) {
       if (deployed && !env[key]) ctx.addIssue({ code: 'custom', path: [key], message: `is required when WFK_ENV=${env.WFK_ENV}` });
       if (deployed && env[key] === DEV_ONLY_KEY) ctx.addIssue({ code: 'custom', path: [key], message: 'is the dev-only key' });
+    }
+    if (deployed && !env.PUBLIC_ORIGIN) ctx.addIssue({ code: 'custom', path: ['PUBLIC_ORIGIN'], message: `is required when WFK_ENV=${env.WFK_ENV}` });
+    if (deployed && env.WFK_DEV_SIGNIN === '1') {
+      ctx.addIssue({ code: 'custom', path: ['WFK_DEV_SIGNIN'], message: `is for dev and ci only and is refused when WFK_ENV=${env.WFK_ENV}` });
     }
     if (env.S3_ENDPOINT) {
       for (const key of ['S3_BUCKET', 'S3_ACCESS_KEY', 'S3_SECRET_KEY'] as const) {
@@ -104,6 +113,10 @@ export type Config = {
   cloudflareApiToken: string | undefined;
   /** Set together with cloudflareApiToken (the schema requires all three). */
   cdn: { zoneId: string; publicOrigin: string } | undefined;
+  /** PUBLIC_ORIGIN without a trailing slash; always set in staging and production. Unset: admin writes are refused. */
+  publicOrigin: string | undefined;
+  /** WFK_DEV_SIGNIN=1 in dev or ci (refused elsewhere at load): /api/auth/dev is served. */
+  devSignIn: boolean;
 };
 
 export class ConfigError extends Error {
@@ -166,7 +179,9 @@ export const loadConfig = (source: Source = process.env, readFile: ReadFile = (p
     cdn:
       e.CLOUDFLARE_API_TOKEN && e.CLOUDFLARE_ZONE_ID && e.PUBLIC_ORIGIN
         ? { zoneId: e.CLOUDFLARE_ZONE_ID, publicOrigin: e.PUBLIC_ORIGIN.replace(/\/$/, '') }
-        : undefined
+        : undefined,
+    publicOrigin: e.PUBLIC_ORIGIN?.replace(/\/$/, ''),
+    devSignIn: e.WFK_DEV_SIGNIN === '1' && (e.WFK_ENV === 'dev' || e.WFK_ENV === 'ci')
   };
 };
 

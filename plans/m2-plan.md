@@ -128,6 +128,8 @@ Inputs read: `AGENTS.md`, `docs/CLAUDE.md`, `plans/production-backend-plan.md` (
 
 - Every state-changing admin request is a `POST`, `PUT` or `DELETE` with a JSON body. The handler refuses it unless
   the `Origin` header equals the site's own origin (`PUBLIC_ORIGIN`) and the content type is `application/json`.
+  `PUBLIC_ORIGIN` is required in staging and production (config refuses to load without it); where it is unset
+  (dev or ci), every admin write is refused.
 - `SameSite=Lax` on the cookie is a second layer, not the only one.
 
 ### 2.5 The allowlist
@@ -165,8 +167,11 @@ Three Google hosts join the egress allowlist and `providers.md`: `accounts.googl
 `/api/auth/dev` lets admin work go ahead without Google (section 8). Two guards, so that a wrong setting cannot
 open it:
 
-- **The handler** returns 404 (the same body as an unknown route, no `Set-Cookie`, no session row) unless
-  `WFK_ENV` is `dev` or `ci` **and** `WFK_DEV_SIGNIN=1`.
+- **The handler** returns 404 (the API's own `not_found` response, no `Set-Cookie`, no session row) unless
+  `WFK_ENV` is `dev` or `ci` **and** `WFK_DEV_SIGNIN=1`. (Next's unknown-route page is HTML and cannot be compared
+  in-process, so the API's JSON `not_found` is the reference; decided in the T03 outline.)
+- A dev user has no Google subject: `app_user.google_sub` is `dev:<email>`. The role always comes from
+  `staff_allowlist`, never from `app_user.role`.
 - **At startup** (`backend/src/config.ts`, run by `check:startup` and by the server at boot), `WFK_DEV_SIGNIN=1`
   together with `WFK_ENV` `staging` or `production` is a configuration error: the process exits 1 and logs the
   setting's name, never its value.
@@ -504,7 +509,7 @@ used for the sums in section 9.2.
 | M2-T01 | Migration `0021`: `staff_session`, `staff_allowlist`, audit log append-only triggers and `txid` column, session settings, `asset.storage_key` comment; acceptance doc | `migrations/0021_staff_auth.sql`, `backend/test/schema/staff.spec.ts`, `docs/acceptance/m2-acceptance.md` | — | M (4) | `test:schema`; checksums; dump check | 2, 11 |
 | M2-T01b | Database role split (section 5.1): `wfk_app` with per-table grants (owner = the existing migration user), pg-boss installed by migrate, second secret, test harness on two roles, runbook | `migrations/0022_roles.sql`, `backend/scripts/db.ts`, `backend/worker/index.ts`, `backend/scripts/import-cli.ts`, `backend/test/helpers/test-db.ts`, `docker/compose.yml`, `docs/runbooks/deploy.md` | T01 | M (4) | `staff.spec.ts` role cases; all suites green as `wfk_app` | 2, 11 |
 | M2-T02 | Occasions in CSV (import, export, header compatibility) and >3 interests warning; result counts wording | `packages/core/src/csv.ts`, `backend/src/csv/products.ts`, `backend/scripts/import-cli.ts`, `docs/curation/*` | — | M (3) | core and backend CSV tests; round trip | 12 |
-| M2-T03 | `requireStaff`, audit helper, Origin check, dev-only sign-in | `backend/src/auth/*`, `backend/src/audit.ts`, `backend/app/api/auth/dev/route.ts` | T01 | M (4) | `admin-roles.spec.ts` skeleton; dev sign-in 404 and startup cases | 2 |
+| M2-T03 | `requireStaff`, audit helper, Origin check, dev-only sign-in | `backend/src/auth/*`, `backend/src/audit.ts`, `backend/app/api/auth/dev/route.ts`, `backend/src/config.ts`, `backend/src/http.ts`; tests `auth.spec.ts`, `admin-roles.spec.ts`, `startup.spec.ts`, `config.spec.ts` | T01 | M (4) | `admin-roles.spec.ts` skeleton; dev sign-in 404 and startup cases | 2 |
 | M2-T04 | Google sign-in (D1: own flow, `jose` for token checks, JWKS through egress), staff sessions, POST-only sign-out, `staff:add` command | `backend/src/auth/google.ts`, `backend/app/api/auth/google/**`, `backend/app/api/auth/signout/route.ts`, `backend/scripts/staff-add.ts`, `providers.md`, `backend/src/providers.ts` | T03, A1 | L (6) | `auth.spec.ts` | 10 |
 | M2-T05 | Admin layout, pipeline board, stage moves | `backend/app/(staff)/admin/**`, `backend/app/api/admin/stages/route.ts` | T03 | M (4) | `admin-catalogue.spec.ts` | 4 |
 | M2-T06 | Product editor: details, interests, occasions, profile drafts, reason lines, route, gate view, publish | same, `backend/app/api/admin/products/[id]/route.ts` | T05 | L (9) | `admin-catalogue.spec.ts`; gate message shown | 3, 4, 5, 6, 7 |
@@ -562,6 +567,12 @@ or the M1 findings that later became work. This estimate rests on these assumpti
 | `migrations/0022_roles.sql` | Created in T01b: `wfk_app` grants, default sequence privileges |
 | `backend/test/schema/staff.spec.ts` | Created in T01 and T01b (allowlist, sessions, audit log, app role); T08 adds the four-eyes cases |
 | `docs/acceptance/m2-acceptance.md` | Created in T01; each task adds its rows |
+| `backend/src/auth/staff-session.ts` | Created in T03: session start, cookie, token hash (revoke and sign-out come in T04) |
+| `backend/src/auth/require-staff.ts` | Created in T03: the one role, session and Origin check every admin route calls |
+| `backend/src/audit.ts` | Created in T03: the audit helper (takes a transaction only) |
+| `backend/app/api/auth/dev/route.ts` | Created in T03: dev and ci only sign-in |
+| `backend/test/api/auth.spec.ts` | Created in T03 (dev sign-in, requireStaff, audit); Google sign-in tests join in T04 |
+| `backend/test/api/admin-roles.spec.ts` | Created in T03 as a skeleton; checks every admin route once T05 adds them |
 | `packages/core/src/csv.ts` | `occasions` column, >3 interests warning (T02) |
 | `packages/core/src/chat.ts` | Pill-tap cap from context instead of the constant 40 (T11) |
 | `backend/src/csv/products.ts` | Write and export `product_occasion` (T02) |
@@ -593,13 +604,9 @@ or the M1 findings that later became work. This estimate rests on these assumpti
 | --- | --- |
 | `migrations/0023_four_eyes.sql` | Approval triggers and the owner override (T08) |
 | `backend/src/auth/google.ts` | Google sign-in and token checks |
-| `backend/src/auth/staff-session.ts` | Session create, read, revoke |
-| `backend/src/auth/require-staff.ts` | The one role check every admin route calls |
-| `backend/src/audit.ts` | The audit helper |
 | `backend/app/api/auth/google/start/route.ts` | Sign-in start |
 | `backend/app/api/auth/google/callback/route.ts` | Sign-in callback |
 | `backend/app/api/auth/signout/route.ts` | Sign-out |
-| `backend/app/api/auth/dev/route.ts` | Dev and CI only sign-in |
 | `backend/app/api/admin/products/[id]/route.ts` | Editor writes |
 | `backend/app/api/admin/stages/route.ts` | Stage moves, publish, unpublish |
 | `backend/app/api/admin/assets/route.ts` | Uploads |
@@ -611,8 +618,6 @@ or the M1 findings that later became work. This estimate rests on these assumpti
 | `backend/app/(parent)/page.tsx` | Parent chat page |
 | `backend/app/(parent)/p/[id]/page.tsx` | Parent product page |
 | `backend/scripts/staff-add.ts` | Add the first owner |
-| `backend/test/api/auth.spec.ts` | Sign-in tests |
-| `backend/test/api/admin-roles.spec.ts` | Role matrix over every admin route |
 | `backend/test/api/admin-catalogue.spec.ts` | Editor, publish, audit, occasions |
 | `backend/test/api/assets.spec.ts` | Upload and download tests |
 

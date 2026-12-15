@@ -8,8 +8,12 @@ import { getRuntime } from './runtime';
 
 export const ERRORS = {
   bad_request: { status: 400, message: 'The request was not valid.' },
+  unauthorized: { status: 401, message: 'Sign in to continue.' },
+  forbidden: { status: 403, message: 'You do not have access to this.' },
+  cross_site: { status: 403, message: 'The request did not come from this site.' },
   not_found: { status: 404, message: 'Not found.' },
   method_not_allowed: { status: 405, message: 'Method not allowed.' },
+  unsupported_media_type: { status: 415, message: 'The request body must be JSON.' },
   turn_cap: { status: 429, message: "You've reached the message limit for this chat." },
   device_cap: { status: 429, message: "You've reached today's chat limit on this device." },
   rate_limited: { status: 429, message: 'Too many requests. Please try again shortly.' },

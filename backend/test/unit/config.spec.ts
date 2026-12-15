@@ -5,7 +5,7 @@ import { ConfigError, loadConfig, redactedConfig, secretValues } from '@/src/con
 
 const KEY_A = 'a'.repeat(40);
 const KEY_B = 'b'.repeat(40);
-const base = { WFK_ENV: 'dev', DATABASE_URL: 'postgres://u:pw-SECRET-123@db:5432/wfk' };
+const base = { WFK_ENV: 'dev', DATABASE_URL: 'postgres://u:pw-SECRET-123@db:5432/wfk', PUBLIC_ORIGIN: 'https://wfk.example.in' };
 const problems = (source: Record<string, string | undefined>, readFile?: (p: string) => string) => {
   try {
     loadConfig(source, readFile);
@@ -91,6 +91,33 @@ describe('loadConfig', () => {
     const err = problems({ WFK_ENV: canary, DATABASE_URL: `mysql://${canary}`, IP_HASH_KEY: canary, S3_ENDPOINT: canary });
     expect(err.message).not.toContain(canary);
     expect(err.problems.join(' ')).not.toContain(canary);
+  });
+});
+
+describe('PUBLIC_ORIGIN and WFK_DEV_SIGNIN (M2-T03, plan 2.4 and 2.7)', () => {
+  const deployedKeys = { IP_HASH_KEY: KEY_A, DEVICE_HASH_KEY: KEY_B };
+  const { PUBLIC_ORIGIN: _origin, ...withoutOrigin } = base;
+
+  it.each(['staging', 'production'])('requires PUBLIC_ORIGIN in %s', (env) => {
+    expect(problems({ ...withoutOrigin, ...deployedKeys, WFK_ENV: env }).problems).toEqual([`PUBLIC_ORIGIN: is required when WFK_ENV=${env}`]);
+  });
+
+  it('leaves PUBLIC_ORIGIN optional in dev and ci, and drops a trailing slash', () => {
+    expect(loadConfig({ ...withoutOrigin, WFK_ENV: 'ci' }).publicOrigin).toBeUndefined();
+    expect(loadConfig({ ...base, PUBLIC_ORIGIN: 'https://wfk.example.in/' }).publicOrigin).toBe('https://wfk.example.in');
+  });
+
+  it.each(['staging', 'production'])('refuses WFK_DEV_SIGNIN=1 in %s, naming the setting only', (env) => {
+    expect(problems({ ...base, ...deployedKeys, WFK_ENV: env, WFK_DEV_SIGNIN: '1' }).problems).toEqual([
+      `WFK_DEV_SIGNIN: is for dev and ci only and is refused when WFK_ENV=${env}`
+    ]);
+    expect(loadConfig({ ...base, ...deployedKeys, WFK_ENV: env, WFK_DEV_SIGNIN: '0' }).devSignIn).toBe(false);
+  });
+
+  it.each(['dev', 'ci'])('turns the dev sign-in on in %s only when WFK_DEV_SIGNIN=1', (env) => {
+    expect(loadConfig({ ...base, WFK_ENV: env }).devSignIn).toBe(false);
+    expect(loadConfig({ ...base, WFK_ENV: env, WFK_DEV_SIGNIN: '1' }).devSignIn).toBe(true);
+    expect(problems({ ...base, WFK_ENV: env, WFK_DEV_SIGNIN: 'yes' }).problems.join(' ')).toContain('WFK_DEV_SIGNIN');
   });
 });
 

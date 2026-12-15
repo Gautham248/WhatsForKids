@@ -9,7 +9,7 @@ import { boot } from '@/src/startup';
 import { captureLogs } from '@/src/log';
 import { createTestDb, withOwner, type TestDb } from '../helpers/test-db';
 
-const KEYS = { IP_HASH_KEY: 'i'.repeat(40), DEVICE_HASH_KEY: 'd'.repeat(40) };
+const KEYS = { IP_HASH_KEY: 'i'.repeat(40), DEVICE_HASH_KEY: 'd'.repeat(40), PUBLIC_ORIGIN: 'https://wfk.example.in' };
 const sourceFor = (db: TestDb, env: string) => ({ WFK_ENV: env, DATABASE_URL: db.url, ...KEYS });
 
 const bootResult = async (db: TestDb, env: string) => {
@@ -18,10 +18,10 @@ const bootResult = async (db: TestDb, env: string) => {
   return result;
 };
 
-const runEntry = (db: TestDb, env: string) =>
+const runEntry = (db: TestDb, env: string, extra: Record<string, string> = {}) =>
   spawnSync('npx', ['tsx', 'scripts/check-startup.ts'], {
     cwd: join(import.meta.dirname, '..', '..'),
-    env: { ...process.env, ...sourceFor(db, env) },
+    env: { ...process.env, ...sourceFor(db, env), ...extra },
     encoding: 'utf8'
   });
 
@@ -61,7 +61,7 @@ describe('startup check', () => {
 
   it('refuses an invalid config before touching the database', async () => {
     const capture = captureLogs();
-    const result = await boot('wfk-test', { WFK_ENV: 'production', DATABASE_URL: production.url });
+    const result = await boot('wfk-test', { WFK_ENV: 'production', DATABASE_URL: production.url, PUBLIC_ORIGIN: KEYS.PUBLIC_ORIGIN });
     capture.restore();
     expect(result).toEqual({ ok: false, reason: 'invalid configuration' });
     expect(capture.lines[0]?.fields.settings).toBe('IP_HASH_KEY,DEVICE_HASH_KEY');
@@ -114,5 +114,33 @@ describe('startup check', () => {
     const entry = runEntry(staging, 'production');
     expect(entry.status).toBe(1);
     expect(entry.stderr).toContain('WFK_ENV=production but the database is staging');
+  });
+});
+
+describe('the dev-only sign-in switch at startup (plan 2.7)', () => {
+  it.each(['staging', 'production'])('refuses WFK_DEV_SIGNIN=1 with WFK_ENV=%s, logging the setting name only', async (env) => {
+    const db = env === 'staging' ? staging : production;
+    const capture = captureLogs();
+    const result = await boot('wfk-test', { ...sourceFor(db, env), WFK_DEV_SIGNIN: '1' });
+    capture.restore();
+    expect(result).toEqual({ ok: false, reason: 'invalid configuration' });
+    expect(capture.lines[0]?.fields.settings).toBe('WFK_DEV_SIGNIN');
+    expect(JSON.stringify(capture.lines)).not.toContain(db.url);
+  });
+
+  it('the real entry point exits 1 for staging with WFK_DEV_SIGNIN=1, and 0 without it', () => {
+    const refused = runEntry(staging, 'staging', { WFK_DEV_SIGNIN: '1' });
+    expect(refused.status).toBe(1);
+    expect(refused.stdout + refused.stderr).toContain('WFK_DEV_SIGNIN');
+    expect(runEntry(staging, 'staging').status).toBe(0);
+  });
+
+  it('refuses staging without PUBLIC_ORIGIN (the Origin check needs it)', async () => {
+    const { PUBLIC_ORIGIN: _origin, ...withoutOrigin } = sourceFor(staging, 'staging');
+    const capture = captureLogs();
+    const result = await boot('wfk-test', withoutOrigin);
+    capture.restore();
+    expect(result).toEqual({ ok: false, reason: 'invalid configuration' });
+    expect(capture.lines[0]?.fields.settings).toBe('PUBLIC_ORIGIN');
   });
 });

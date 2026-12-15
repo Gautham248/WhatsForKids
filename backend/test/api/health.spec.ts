@@ -10,7 +10,7 @@ import { createRuntime, setRuntime, type Runtime } from '@/src/runtime';
 import { createTestDb, type TestDb } from '../helpers/test-db';
 
 const CANARY = 'ZQX-canary-7731 my daughter Aisha';
-const KEYS = { IP_HASH_KEY: 'i'.repeat(40), DEVICE_HASH_KEY: 'd'.repeat(40) };
+const KEYS = { IP_HASH_KEY: 'i'.repeat(40), DEVICE_HASH_KEY: 'd'.repeat(40), PUBLIC_ORIGIN: 'https://wfk.example.in' };
 
 let testDb: TestDb;
 let runtime: Runtime | undefined;
