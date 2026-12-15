@@ -23,7 +23,7 @@ export const queueImport = async ({
   /** Sends the pg-boss job; returns its id. */
   send: (queue: 'csv.import' | 'sales.import', data: { runId: string }) => Promise<string | null>;
   kind: ImportKind;
-  bytes: Uint8Array;
+  bytes: Uint8Array<ArrayBuffer>;
   /** The operator's email. Linked to their staff account when one exists (M2); always kept in audit_log. */
   by: string;
 }): Promise<QueueImportResult> => {

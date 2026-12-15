@@ -67,7 +67,7 @@ const turn = async (body: unknown, headers: Record<string, string> = {}) => {
   return { res, text };
 };
 
-const memory = new Map<string, Uint8Array>();
+const memory = new Map<string, Uint8Array<ArrayBuffer>>();
 const store: ObjectStore = {
   get: async (k) => {
     const b = memory.get(k);

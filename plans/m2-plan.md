@@ -531,7 +531,7 @@ used for the sums in section 9.2.
 | M2-T02 | Occasions in CSV (import, export, header compatibility) and >3 interests warning; result counts wording | `packages/core/src/csv.ts`, `backend/src/csv/products.ts`, `backend/scripts/import-cli.ts`, `backend/src/jobs/import-run.ts`, `migrations/0023_import_counts.sql`, `docs/curation/*`; tests in core and backend CSV, worker jobs, `staff.spec.ts` column grants | — | M (3) | core and backend CSV tests; round trip | 12 |
 | M2-T03 | `requireStaff`, audit helper, Origin check, dev-only sign-in | `backend/src/auth/*`, `backend/src/audit.ts`, `backend/app/api/auth/dev/route.ts`, `backend/src/config.ts`, `backend/src/http.ts`; tests `auth.spec.ts`, `admin-roles.spec.ts`, `startup.spec.ts`, `config.spec.ts` | T01 | M (4) | `admin-roles.spec.ts` skeleton; dev sign-in 404 and startup cases | 2 |
 | M2-T04 | Google sign-in (D1: own flow, `jose` for token checks, JWKS through egress), staff sessions, POST-only sign-out, `staff:add` command | `backend/src/auth/google.ts`, `backend/app/api/auth/google/**`, `backend/app/api/auth/signout/route.ts`, `backend/scripts/staff-add.ts`, `providers.md`, `backend/src/providers.ts` | T03, A1 | L (6) | `auth.spec.ts` | 10 |
-| M2-T05 | Admin layout, pipeline board, stage moves | `backend/app/(staff)/admin/**`, `backend/app/api/admin/stages/route.ts` | T03 | M (4) | `admin-catalogue.spec.ts` | 4 |
+| M2-T05 | Admin layout, pipeline board, stage moves | `backend/app/(staff)/admin/**`, `backend/app/(staff)/layout.tsx`, `backend/app/api/admin/stages/route.ts`, `backend/src/admin/*`, `backend/src/http.ts` (error codes), backend tsconfigs | T03 | M (4) | `admin-catalogue.spec.ts` | 4 |
 | M2-T06 | Product editor: details, interests, occasions, profile drafts, reason lines, route, gate view, publish | same, `backend/app/api/admin/products/[id]/route.ts` | T05 | L (9) | `admin-catalogue.spec.ts`; gate message shown | 3, 4, 5, 6, 7 |
 | M2-T07 | Assets: upload, streamed `/files/:assetId` with attachment and `nosniff` headers, photo re-encode with `sharp` and pixel limits, standalone build check for `@img/*`, orphan job | `backend/src/storage.ts`, `backend/app/api/admin/assets/route.ts`, `backend/app/files/[assetId]/route.ts`, `docker/web.Dockerfile` | T03, T14 | M (5) | `assets.spec.ts` | 9 |
 | M2-T08 | Evidence and approvals, four-eyes migration `0024` with the owner override (D2, section 3.4) | `migrations/0024_four_eyes.sql`, editor routes | T06, T07, T01b | M (4) | `staff.spec.ts`, `admin-catalogue.spec.ts` | 4 |
@@ -616,6 +616,15 @@ or the M1 findings that later became work. This estimate rests on these assumpti
 | `backend/test/unit/storage.spec.ts` | SigV4 round trip against SeaweedFS (T14) |
 | `backend/scripts/dev-app-role.ts` | Created in T14: dev Compose creates `wfk_app` if missing (dev only) |
 | `backend/test/unit/dev-app-role.spec.ts` | Created in T14: refusals, existing role untouched, server-side quoting |
+| `backend/app/api/admin/stages/route.ts` | Created in T05: stage moves, publish, unpublish (`requireStaff` first; one transaction with the status log and one audit row) |
+| `backend/app/(staff)/layout.tsx` | Created in T05: root layout of the staff route group (the parent pages get their own in T12), with `staff.css` |
+| `backend/app/(staff)/admin/layout.tsx` | Created in T05: admin shell; sign-in notice and the dev sign-in form when there is no session |
+| `backend/app/(staff)/admin/page.tsx` | Created in T05: pipeline board (with `pipeline-board.tsx`, the client part) |
+| `backend/src/admin/stages.ts` | Created in T05: the move rules (B3 skip reason, approver for publish and unpublish); the gate stays the SQL trigger |
+| `backend/src/admin/pipeline.ts` | Created in T05: the board's one query (`publish_gate()` rows, `product_visible`) |
+| `backend/test/api/admin-catalogue.spec.ts` | Created in T05 (board data, stage moves); the editor, publish, evidence and occasions join it in T06 to T08 |
+| `backend/tsconfig.json` | DOM libraries and `.tsx` files, for the first pages (T05) |
+| `backend/tsconfig.build.json` | The same, for `next build` (T05) |
 | `backend/.env.example` | `WFK_APP_PASSWORD` for dev Compose (T14) |
 | `docs/curation/import-dry-run.md` | Note that later runs use SeaweedFS (T14) |
 | `providers.md` | Google hosts; Google data fields; Docker Hub row: `seaweedfs` replaces `minio` |
@@ -634,17 +643,13 @@ or the M1 findings that later became work. This estimate rests on these assumpti
 | `backend/app/api/auth/google/callback/route.ts` | Sign-in callback |
 | `backend/app/api/auth/signout/route.ts` | Sign-out |
 | `backend/app/api/admin/products/[id]/route.ts` | Editor writes |
-| `backend/app/api/admin/stages/route.ts` | Stage moves, publish, unpublish |
 | `backend/app/api/admin/assets/route.ts` | Uploads |
 | `backend/app/files/[assetId]/route.ts` | Signed downloads |
-| `backend/app/(staff)/admin/layout.tsx` | Admin shell |
-| `backend/app/(staff)/admin/page.tsx` | Pipeline board |
 | `backend/app/(staff)/admin/p/[id]/page.tsx` | Product editor |
 | `backend/app/(staff)/admin/brands/page.tsx` | Brands and authorisations |
 | `backend/app/(parent)/page.tsx` | Parent chat page |
 | `backend/app/(parent)/p/[id]/page.tsx` | Parent product page |
 | `backend/scripts/staff-add.ts` | Add the first owner |
-| `backend/test/api/admin-catalogue.spec.ts` | Editor, publish, audit, occasions |
 | `backend/test/api/assets.spec.ts` | Upload and download tests |
 
 ---

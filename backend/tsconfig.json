@@ -2,6 +2,8 @@
   "extends": "../tsconfig.base.json",
   "compilerOptions": {
     "lib": [
+      "dom",
+      "dom.iterable",
       "esnext"
     ],
     "types": [
@@ -24,6 +26,7 @@
     "instrumentation.ts",
     "next.config.ts",
     "app/**/*.ts",
+    "app/**/*.tsx",
     "scripts/**/*.ts",
     "src/**/*.ts",
     "worker/**/*.ts",

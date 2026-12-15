@@ -27,7 +27,7 @@ const T0 = new Date('2026-12-01T06:30:00.000Z');
 const ORIGIN = 'https://wfk.test';
 let testDb: TestDb;
 let runtime: Runtime;
-const files = new Map<string, Uint8Array>();
+const files = new Map<string, Uint8Array<ArrayBuffer>>();
 const memoryStore: ObjectStore = {
   get: async (key) => {
     const bytes = files.get(key);

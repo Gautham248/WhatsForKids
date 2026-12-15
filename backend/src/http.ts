@@ -12,6 +12,9 @@ export const ERRORS = {
   forbidden: { status: 403, message: 'You do not have access to this.' },
   cross_site: { status: 403, message: 'The request did not come from this site.' },
   not_found: { status: 404, message: 'Not found.' },
+  same_stage: { status: 409, message: 'The product is already at this stage.' },
+  skip_reason_required: { status: 400, message: 'Skipping stages needs a recorded reason.' },
+  gate_failed: { status: 409, message: 'The publish gate failed; the product was not published.' },
   method_not_allowed: { status: 405, message: 'Method not allowed.' },
   unsupported_media_type: { status: 415, message: 'The request body must be JSON.' },
   turn_cap: { status: 429, message: "You've reached the message limit for this chat." },
@@ -32,13 +35,23 @@ export const json = (body: unknown, init: { status?: number; headers?: Record<st
 
 export const errorResponse = (
   code: ErrorCode,
-  { retryAfterS = null, allow }: { retryAfterS?: number | null; /** For 405: the methods the route accepts. */ allow?: string } = {}
+  {
+    retryAfterS = null,
+    allow,
+    detail
+  }: {
+    retryAfterS?: number | null;
+    /** For 405: the methods the route accepts. */
+    allow?: string;
+    /** Server-made detail (for example the failing gate checks from SQL); never text from the request. */
+    detail?: readonly string[];
+  } = {}
 ) => {
   const { status, message } = ERRORS[code];
   const headers: Record<string, string> = { 'Cache-Control': 'no-store' };
   if (retryAfterS !== null) headers['Retry-After'] = String(retryAfterS);
   if (allow) headers.Allow = allow;
-  return json({ error: { code, message, retryAfterS } }, { status, headers });
+  return json({ error: { code, message, retryAfterS, ...(detail ? { detail } : {}) } }, { status, headers });
 };
 
 type Handler<C> = (req: Request, ctx: C) => Promise<Response>;

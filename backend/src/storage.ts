@@ -10,7 +10,8 @@ import type { EgressFetch } from './egress';
 export type StoredObject = { body: ReadableStream<Uint8Array>; contentLength: number | null };
 export type ObjectStore = {
   get: (key: string) => Promise<StoredObject | null>;
-  put: (key: string, body: Uint8Array, contentType: string) => Promise<void>;
+  /** The bytes must not be backed by a SharedArrayBuffer (fetch's BodyInit); file reads and uploads never are. */
+  put: (key: string, body: Uint8Array<ArrayBuffer>, contentType: string) => Promise<void>;
 };
 
 const sha256Hex = (s: string) => createHash('sha256').update(s).digest('hex');

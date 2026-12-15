@@ -14,11 +14,11 @@ const ATTRIBUTES = 'Path=/; HttpOnly; Secure; SameSite=Lax';
 
 export const sessionIdOf = (token: string): Buffer => createHash('sha256').update(token).digest();
 
+/** A cookie value as a staff token, or null if it is missing or malformed. */
+export const staffTokenOf = (value: string | undefined): string | null => (value !== undefined && TOKEN.test(value) ? value : null);
+
 /** The staff token from the request's cookies, or null if it is missing or malformed. */
-export const staffTokenFrom = (req: Request): string | null => {
-  const value = parseCookies(req.headers.get('cookie')).get(STAFF_COOKIE);
-  return value !== undefined && TOKEN.test(value) ? value : null;
-};
+export const staffTokenFrom = (req: Request): string | null => staffTokenOf(parseCookies(req.headers.get('cookie')).get(STAFF_COOKIE));
 
 export const staffCookie = (token: string, maxAgeS: number) => `${STAFF_COOKIE}=${token}; Max-Age=${maxAgeS}; ${ATTRIBUTES}`;
 export const clearStaffCookie = () => `${STAFF_COOKIE}=; Max-Age=0; ${ATTRIBUTES}`;

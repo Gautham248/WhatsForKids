@@ -12,6 +12,7 @@ import { sessionIdOf, staffTokenFrom } from './staff-session';
 export const STAFF_ROLES = ['curator', 'approver', 'owner'] as const;
 export type StaffRole = (typeof STAFF_ROLES)[number];
 const RANK: Record<StaffRole, number> = { curator: 1, approver: 2, owner: 3 };
+export const roleAtLeast = (have: StaffRole, need: StaffRole) => RANK[have] >= RANK[need];
 
 export type Staff = { userId: string; email: string; role: StaffRole; sessionId: Buffer };
 export type StaffCheck = { ok: true; staff: Staff } | { ok: false; response: Response };
@@ -56,6 +57,6 @@ export const requireStaff = async (req: Request, role: StaffRole): Promise<Staff
   if (token === null) return { ok: false, response: errorResponse('unauthorized') };
   const staff = await staffForToken(db, token);
   if (!staff) return { ok: false, response: errorResponse('unauthorized') };
-  if (RANK[staff.role] < RANK[role]) return { ok: false, response: errorResponse('forbidden') };
+  if (!roleAtLeast(staff.role, role)) return { ok: false, response: errorResponse('forbidden') };
   return { ok: true, staff };
 };
