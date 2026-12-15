@@ -25,7 +25,10 @@ const ORIGIN = 'http://localhost:3100';
 const MIN_ROLE: Record<string, StaffRole> = {
   'api/admin/stages/route.ts': 'curator',
   'api/admin/products/[id]/route.ts': 'curator',
-  'api/admin/products/[id]/purchase-route/route.ts': 'curator'
+  'api/admin/products/[id]/purchase-route/route.ts': 'curator',
+  'api/admin/products/[id]/profile/route.ts': 'curator',
+  'api/admin/products/[id]/reason-lines/route.ts': 'curator',
+  'api/admin/products/[id]/reason-lines/[lineId]/route.ts': 'curator'
 };
 
 const routeFiles = (dir: string): string[] =>

@@ -1,16 +1,18 @@
 'use client';
 // The editor's screen: stage and publish controls, the gate view, the details form (fields, interests, occasions), the
-// purchase route with its disclosure, and the status log. It shows what the server sends and posts what staff type;
+// purchase route with its disclosure, the profile draft and reason lines (copy-editor.tsx), and the status log. It shows what the server sends and posts what staff type;
 // the gate, visibility and every rule are decided in SQL and in the API routes, never here.
 
 import { STAGE_LABEL } from '@wfk/core/types';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
+import type { CopyData } from '@/src/admin/copy';
 import type { EditorData, ProductFields, RouteFields } from '@/src/admin/product';
 import type { StaffRole } from '@/src/auth/require-staff';
 import type { ProductStatus, RouteKind } from '@/src/db/types';
 import { ErrorList, errorOf, type ShownError } from '../../move-error';
+import { ClaimWarning, CopyEditor } from './copy-editor';
 
 const STAGES: readonly ProductStatus[] = ['discovered', 'screened', 'selected', 'evidence_check', 'expert_review', 'commercial_onboarding', 'published', 'suspended'];
 const ON_SALE: ReadonlySet<ProductStatus> = new Set(['published', 'suspended']);
@@ -322,7 +324,7 @@ const RouteForm = ({ data }: { data: EditorData }) => {
   );
 };
 
-export const ProductEditor = ({ data, role }: { data: EditorData; role: StaffRole }) => (
+export const ProductEditor = ({ data, copy, role }: { data: EditorData; copy: CopyData; role: StaffRole }) => (
   <div className="editor">
     <p className="small">
       <Link href="/admin">← Pipeline</Link>
@@ -333,15 +335,15 @@ export const ProductEditor = ({ data, role }: { data: EditorData; role: StaffRol
       {data.synthetic && <span className="badge warn">Synthetic</span>}
       <span className={`badge ${data.live ? 'good' : 'warn'}`}>{data.live ? 'Live to parents' : 'Not visible to parents'}</span>
     </div>
-    <p className="small muted">
-      {data.brandName} · claims the page makes: {data.assertedClaims.join(', ')}
-    </p>
+    <p className="small muted">{data.brandName}</p>
+    <ClaimWarning claims={copy.pageClaims} subject="The page parents see now" />
     <div className="grid g2">
       <StageCard data={data} role={role} />
       <GateCard data={data} />
     </div>
     <DetailsForm data={data} />
     <RouteForm data={data} />
+    <CopyEditor productId={data.id} copy={copy} interests={data.vocab.interests} />
     <div className="card">
       <h2>Status log</h2>
       <table>

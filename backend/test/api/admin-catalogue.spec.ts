@@ -1,15 +1,20 @@
 // Admin catalogue (plans/m2-plan.md 3.1): the pipeline board's data and POST /api/admin/stages (M2-T05), the product
-// editor's details, purchase route and publish (M2-T06a). Evidence and approvals join this file in T07 and T08. Editor
+// editor's details, purchase route and publish (M2-T06a), profile drafts and reason lines with the claim warning
+// (M2-T06b). Evidence and approvals join this file in T07 and T08. Editor
 // tests make their own products (makeProduct below) and leave the shared demo catalogue alone.
 
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { makeSeed } from '@wfk/core/demo-data/seed';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { PUT as profilePut } from '@/app/api/admin/products/[id]/profile/route';
 import { PUT as routePut } from '@/app/api/admin/products/[id]/purchase-route/route';
+import { DELETE as lineDelete, PUT as linePut } from '@/app/api/admin/products/[id]/reason-lines/[lineId]/route';
+import { POST as linePost } from '@/app/api/admin/products/[id]/reason-lines/route';
 import { PUT as productPut } from '@/app/api/admin/products/[id]/route';
 import { POST as stagesPost } from '@/app/api/admin/stages/route';
 import { GET as productPageGet } from '@/app/api/products/[id]/route';
+import { loadCopy } from '@/src/admin/copy';
 import { loadPipeline } from '@/src/admin/pipeline';
 import { loadEditor, type ProductFields } from '@/src/admin/product';
 import { isSkip, roleForMove } from '@/src/admin/stages';
@@ -453,5 +458,158 @@ describe('publish from the editor, and the product page it produces', () => {
     expect(await move('curator', { productId: id, to: 'suspended', reason: 'x' })).toMatchObject({ status: 403 });
     expect(await move('approver', { productId: id, to: 'suspended', reason: 'Recall notice' })).toMatchObject({ status: 200 });
     expect((await loadEditor(runtime.db, id))?.suspendedReason).toBe('Recall notice');
+  });
+});
+
+const send = async <P extends { id: string }>(handler: (req: Request, ctx: { params: Promise<P> }) => Promise<Response>, method: string, role: StaffRole, params: P, body: unknown = {}) => {
+  const { token } = await staffAs(role);
+  const res = await handler(
+    new Request(`${ORIGIN}/api/admin/products/${params.id}`, {
+      method,
+      headers: { origin: ORIGIN, 'content-type': 'application/json', cookie: `${STAFF_COOKIE}=${token}` },
+      body: JSON.stringify(body)
+    }),
+    { params: Promise.resolve(params) }
+  );
+  return { status: res.status, body: (await res.json()) as Record<string, unknown> & { claims?: { asserted: string[]; missing: string[] }; error?: { code: string } } };
+};
+const PROFILE = {
+  intro: 'A soft set of stacking cups.',
+  whyPicked: 'Chosen because it travels well.',
+  points: [{ title: 'Light', body: 'Easy to carry in a bag.' }],
+  playIdeas: [{ title: 'Bath time', prompt: 'Pour water from one cup to the next.' }],
+  playSource: 'product',
+  bestForBand: '3-5'
+};
+const copyWrites = async (id: string) => ({
+  profiles: await q('SELECT version, state, intro, why_picked, points, play_ideas, play_source, best_for_band, approved_at FROM editorial_profile WHERE product_id = $1 ORDER BY version', [id]),
+  lines: await q('SELECT tag, interest_slug, text, approved_at FROM reason_line WHERE product_id = $1 ORDER BY tag, text', [id]),
+  audit: await audits(id),
+  product: await q('SELECT asserted_claims, status FROM product WHERE id = $1', [id])
+});
+
+describe('PUT /api/admin/products/:id/profile (drafts, M2-T06b)', () => {
+  it('a first save starts a draft version; saving again edits that draft; one audit row each; nothing is approved', async () => {
+    const id = await makeProduct();
+    const curator = await staffAs('curator');
+    const first = await send(profilePut, 'PUT', 'curator', { id }, PROFILE);
+    expect(first).toMatchObject({ status: 200, body: { ok: true, version: 1, changed: true, claims: { asserted: ['age_suitability'], missing: ['age_suitability'] } } });
+    const again = await send(profilePut, 'PUT', 'curator', { id }, { ...PROFILE, intro: 'A soft set of six stacking cups.' });
+    expect(again).toMatchObject({ status: 200, body: { version: 1, changed: true } });
+    const w = await copyWrites(id);
+    expect(w.profiles).toEqual([
+      expect.objectContaining({ version: 1, state: 'draft', intro: 'A soft set of six stacking cups.', best_for_band: '3-5', play_source: 'product', approved_at: null })
+    ]);
+    expect(w.audit.map((a) => [a.action, a.actor_id])).toEqual([
+      ['profile.draft', curator.userId],
+      ['profile.draft', curator.userId]
+    ]);
+    expect(w.audit[1]?.before).toEqual({ version: 1, intro: 'A soft set of stacking cups.' });
+    const labels = await q<{ source_labels: Record<string, string> }>('SELECT source_labels FROM editorial_profile WHERE product_id = $1', [id]);
+    expect(Object.values(labels[0]?.source_labels ?? {})).toEqual(Array(6).fill('Curator'));
+  });
+
+  it('an approved version is never edited: the next save starts a new draft above it, and parents keep the approved one', async () => {
+    const id = await makeProduct({ status: 'published', complete: true });
+    const before = await copyWrites(id);
+    const res = await send(profilePut, 'PUT', 'curator', { id }, { ...PROFILE, intro: 'Certified non-toxic and it boosts fine motor skills.' });
+    expect(res).toMatchObject({ status: 200, body: { version: 2, changed: true } });
+    const after = await copyWrites(id);
+    expect(after.profiles[0]).toEqual(before.profiles[0]);
+    expect(after.profiles[1]).toMatchObject({ version: 2, state: 'draft', approved_at: null });
+    expect(after.product).toEqual(before.product);
+    expect(await n('SELECT count(*) AS n FROM product_visible WHERE id = $1', [id])).toBe(1);
+    const copy = await loadCopy(runtime.db, id);
+    expect(copy.approved?.version).toBe(1);
+    expect(copy.draft?.version).toBe(2);
+  });
+
+  it('the edit-time claim warning: the claims the draft asserts and those with no current evidence, from SQL', async () => {
+    const id = await makeProduct({ complete: true });
+    const res = await send(profilePut, 'PUT', 'curator', { id }, { ...PROFILE, points: [{ title: 'Safe', body: 'BPA-free plastic that develops grip.' }] });
+    const sorted = (c?: { asserted: string[]; missing: string[] } | null) => c && { asserted: [...c.asserted].sort(), missing: [...c.missing].sort() };
+    expect(sorted(res.body.claims)).toEqual({ asserted: ['age_suitability', 'developmental', 'safety_cert'], missing: ['developmental', 'safety_cert'] });
+    expect(sorted((await loadCopy(runtime.db, id)).draftClaims)).toEqual({
+      asserted: ['age_suitability', 'developmental', 'safety_cert'],
+      missing: ['developmental', 'safety_cert']
+    });
+    const plain = await send(profilePut, 'PUT', 'curator', { id }, PROFILE);
+    expect(plain.body.claims).toEqual({ asserted: ['age_suitability'], missing: [] });
+  });
+
+  it('an unchanged draft writes nothing; a bad band, too many points or extra keys are refused and write nothing', async () => {
+    const id = await makeProduct();
+    await send(profilePut, 'PUT', 'curator', { id }, PROFILE);
+    const before = await copyWrites(id);
+    expect(await send(profilePut, 'PUT', 'curator', { id }, PROFILE)).toMatchObject({ status: 200, body: { changed: false } });
+    expect(await send(profilePut, 'PUT', 'curator', { id }, { ...PROFILE, bestForBand: 'teens' })).toMatchObject({ status: 400 });
+    const four = Array(4).fill({ title: 'x', body: 'y' });
+    expect(await send(profilePut, 'PUT', 'curator', { id }, { ...PROFILE, points: four })).toMatchObject({ status: 400 });
+    expect(await send(profilePut, 'PUT', 'curator', { id }, { ...PROFILE, approved: true })).toMatchObject({ status: 400 });
+    expect(await send(profilePut, 'PUT', 'curator', { id: '00000000-0000-4000-8000-0000000000ff' }, PROFILE)).toMatchObject({ status: 404 });
+    expect(await copyWrites(id)).toEqual(before);
+  });
+});
+
+describe('reason lines (drafts, M2-T06b)', () => {
+  it('adds a draft line with its claim warning, edits it, deletes it; one audit row each', async () => {
+    const id = await makeProduct();
+    const curator = await staffAs('curator');
+    const added = await send(linePost, 'POST', 'curator', { id }, { tag: 'gift', interest: null, text: 'Made for small hands.' });
+    expect(added).toMatchObject({ status: 201, body: { ok: true, claims: { asserted: [], missing: [] } } });
+    const lineId = String(added.body.id);
+    const edited = await send(linePut, 'PUT', 'curator', { id, lineId }, { tag: 'interest', interest: 'music', text: 'Certified lead-free paint, for little drummers.' });
+    expect(edited).toMatchObject({ status: 200, body: { changed: true, claims: { asserted: ['safety_cert'], missing: ['safety_cert'] } } });
+    expect((await copyWrites(id)).lines).toEqual([{ tag: 'interest', interest_slug: 'music', text: 'Certified lead-free paint, for little drummers.', approved_at: null }]);
+    expect((await loadCopy(runtime.db, id)).reasons).toEqual([
+      expect.objectContaining({ id: lineId, approved: false, claims: { asserted: ['safety_cert'], missing: ['safety_cert'] } })
+    ]);
+    expect(await send(linePut, 'PUT', 'curator', { id, lineId }, { tag: 'interest', interest: 'music', text: 'Certified lead-free paint, for little drummers.' })).toMatchObject({
+      status: 200,
+      body: { changed: false }
+    });
+    expect(await send(lineDelete, 'DELETE', 'curator', { id, lineId })).toMatchObject({ status: 200 });
+    const w = await copyWrites(id);
+    expect(w.lines).toEqual([]);
+    expect(w.audit.map((a) => [a.action, a.actor_id])).toEqual([
+      ['reason_line.add', curator.userId],
+      ['reason_line.edit', curator.userId],
+      ['reason_line.delete', curator.userId]
+    ]);
+  });
+
+  it('an interest line needs a known interest, other tags none; bad bodies are refused and write nothing', async () => {
+    const id = await makeProduct();
+    const before = await copyWrites(id);
+    for (const body of [
+      { tag: 'interest', interest: null, text: 'x' },
+      { tag: 'interest', interest: 'cricket', text: 'x' },
+      { tag: 'gift', interest: 'music', text: 'x' },
+      { tag: 'sponsored', interest: null, text: 'x' },
+      { tag: 'gift', interest: null, text: '   ' },
+      { tag: 'gift', interest: null, text: 'x', approved: true }
+    ]) {
+      expect([body, (await send(linePost, 'POST', 'curator', { id }, body)).status]).toEqual([body, 400]);
+    }
+    expect(await copyWrites(id)).toEqual(before);
+  });
+
+  it('approved lines are not changed here (409), and a line of another product is not found', async () => {
+    const id = await makeProduct({ complete: true });
+    const other = await makeProduct();
+    const [line] = await q<{ id: string }>('SELECT id FROM reason_line WHERE product_id = $1 LIMIT 1', [id]);
+    const lineId = line?.id ?? '';
+    const before = await copyWrites(id);
+    expect(await send(linePut, 'PUT', 'curator', { id, lineId }, { tag: 'gift', interest: null, text: 'Changed.' })).toMatchObject({ status: 409, body: { error: { code: 'line_approved' } } });
+    expect(await send(lineDelete, 'DELETE', 'approver', { id, lineId })).toMatchObject({ status: 409 });
+    expect(await send(lineDelete, 'DELETE', 'curator', { id: other, lineId })).toMatchObject({ status: 404 });
+    expect(await copyWrites(id)).toEqual(before);
+  });
+
+  it('a page claim the product makes is reported for the page parents see, from product.asserted_claims', async () => {
+    const id = await makeProduct({ complete: true });
+    expect((await loadCopy(runtime.db, id)).pageClaims).toEqual({ asserted: ['age_suitability'], missing: [] });
+    await saveDetails('curator', id, { ...(await fieldsOf(id)), material: 'Beech wood' });
+    expect((await loadCopy(runtime.db, id)).pageClaims).toEqual({ asserted: ['age_suitability', 'material'], missing: ['material'] });
   });
 });
